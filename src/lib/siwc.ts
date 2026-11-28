@@ -97,8 +97,10 @@ export async function begin(origin: URL, fresh = false) {
     throw new Oops(403, "Sign in with ChatGPT turns on once this app's code is public, or when it runs on your own computer. That's OpenAI's rule for plan sign-in.");
   const settings = await getSettings();
   const saved = fresh ? undefined : (settings.siwc_client as Saved | undefined);
-  let host = settings.siwc_host as string | undefined;
-  if (!host) await setSetting("siwc_host", (host = crypto.randomUUID()));
+  // OpenAI wants a stable, opaque host ID in the form urn:uuid:<uuidv4>. (Older saves lack the prefix.)
+  const saved_host = settings.siwc_host as string | undefined;
+  const host = !saved_host ? `urn:uuid:${crypto.randomUUID()}` : saved_host.startsWith("urn:uuid:") ? saved_host : `urn:uuid:${saved_host}`;
+  if (host !== saved_host) await setSetting("siwc_host", host);
   const verifier = rand(48);
   const p: Pending = {
     state: rand(),
