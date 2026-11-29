@@ -64,6 +64,10 @@ async function seat(thread: string, agentId: string) {
   return { agent, seen: ms[i].meta?.mode === "bartender" ? ms.slice(0, i + 1) : ms };
 }
 
+// What a BYOB agent is handed to answer: its brief, the conversation it may see, and whose turn it is.
+const orderFor = async (agent: Agent, seen: Msg[]) =>
+  `${rules(agent, await cellar())}\n\nThe conversation so far:\n\n${transcript(seen)}\n\nReply now as ${agent.name}. Give only your reply.`;
+
 async function say(b: Record<string, unknown>) {
   const message = String(b.message ?? "").trim();
   if (!message) throw new Oops(400, "Say something first.");
@@ -85,7 +89,7 @@ async function turn(thread: string, agentId: string) {
   const prompt = `${transcript(seen)}\n\nReply now as ${agent.name}.`;
   if (p.kind === "byob") {
     const { app, name } = PROVIDERS[agent.provider];
-    return { byob: { agent: agent.id, app, appName: name, order: `${rules(agent, await cellar())}\n\nThe conversation so far:\n\n${prompt} Give only your reply.` } };
+    return { byob: { agent: agent.id, app, appName: name, order: await orderFor(agent, seen) } };
   }
   if (p.kind === "off" || p.kind === "locked") return { message: await reply(thread, agent.id, "Sat this one out. Not stocked.", { pour: "skip" }) };
   try {
@@ -148,6 +152,61 @@ export async function act(b: Record<string, unknown>) {
     default:
       throw new Oops(400, "Unknown request.");
   }
+}
+
+// --- The Claude app connector ---------------------------------------------------
+// The Claude app reaches into the hub and pours for Claude's own agents, on the owner's Claude plan.
+// The hub never holds a Claude sign-in; it only answers the app's questions and takes its replies.
+const mine = () => AGENTS.filter((a) => a.provider === "claude");
+function own(agentId: string) {
+  if (!mine().some((a) => a.id === agentId)) throw new Oops(403, `The Claude app pours for ${mine().map((a) => a.name).join(" and ")} only.`);
+}
+
+// Rounds from the last three days where a Claude agent still owes a reply.
+export async function openOrders() {
+  const since = new Date(Date.now() - 3 * 864e5).toISOString();
+  const threads = (await db.listThreads()).filter((t) => t.updated_at >= since).slice(0, 12);
+  const all = await Promise.all(
+    threads.map(async (t) => {
+      const ms = await db.getMessages(t.id, 80);
+      const steps = plan(ms);
+      const ask = ms[lastAsk(ms)];
+      return mine().flatMap((a) => {
+        const at = steps.findIndex((s) => "agent" in s && s.agent === a.id);
+        if (at < 0) return [];
+        const ahead = steps.slice(0, at).flatMap((s) => ("agent" in s ? [getAgent(s.agent)?.name ?? s.agent] : []));
+        return [{ thread: t.id, title: t.title, agent: a.id, name: a.name, asked: ask.content.slice(0, 300), asked_at: ask.created_at, mode: ask.meta?.mode ?? "roundtable", still_to_answer_first: ahead }];
+      });
+    }),
+  );
+  return all.flat();
+}
+
+export async function orderForApp(thread: string, agentId: string) {
+  own(agentId);
+  const { agent, seen } = await seat(thread, agentId);
+  return orderFor(agent, seen);
+}
+
+export async function pourFromApp(thread: string, agentId: string, answer: string, model?: string) {
+  own(agentId);
+  const { agent } = await seat(thread, agentId);
+  const text = answer.trim();
+  if (!text) throw new Oops(400, "The answer is empty.");
+  if (text.length > 30_000) throw new Oops(400, "That answer is too long for the bar. Keep it under 30,000 characters.");
+  return reply(thread, agent.id, text, { pour: "app", model: model?.trim().slice(0, 60) || undefined });
+}
+
+export async function recentForApp() {
+  return (await db.listThreads()).slice(0, 15).map((t) => ({ thread: t.id, title: t.title, updated_at: t.updated_at, preview: t.preview }));
+}
+
+export async function threadForApp(id: string) {
+  const t = await db.getThread(id);
+  if (!t) throw new Oops(404, "No such thread.");
+  const ms = await db.getMessages(id, 80);
+  const owed = plan(ms).map((s) => ("agent" in s ? (getAgent(s.agent)?.name ?? s.agent) : "The Bartender"));
+  return `${t.title}\n\n${transcript(ms)}${owed.length ? `\n\nStill to answer: ${owed.join(", ")}.` : ""}`;
 }
 
 // Last Call: the daily recap. Muse pulls this; the app shows it too.

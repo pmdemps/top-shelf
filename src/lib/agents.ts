@@ -117,7 +117,7 @@ export const PROVIDERS: Record<
     app: "https://claude.ai/new",
     keyUrl: "https://platform.claude.com/settings/keys",
     keyNote: "Automatic. Prepaid credits from Anthropic, separate from a Claude subscription.",
-    block: "No sign-in option. Anthropic blocks other apps from using a Claude subscription.",
+    block: "No sign-in here: Anthropic keeps a Claude plan to its own apps. The Claude app can reach in and pour for Rye and Gin instead, on your plan. See below.",
   },
   gemini: {
     name: "Gemini",

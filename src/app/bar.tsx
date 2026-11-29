@@ -131,6 +131,38 @@ export function Bar({ state, active, initial, remember, fresh, go, say }: Props)
     [put],
   );
 
+  // While an order is out, the Claude app may pour it through its connector. Look every few seconds,
+  // and straight away when this tab comes back into view.
+  useEffect(() => {
+    if (!byob || !tid) return;
+    const replies = (ms: Msg[]) => ms.slice(lastAsk(ms) + 1).filter((m) => m.author === byob.agent).length;
+    let busy = false;
+    const look = async () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      try {
+        const r = await api<{ messages: Msg[] }>(`/api/bar?thread=${tid}`);
+        if (r.messages.length > ref.current.length) {
+          const filled = replies(r.messages) > replies(ref.current);
+          put(r.messages);
+          if (filled) {
+            setByob(null);
+            void run(tid);
+          }
+        }
+      } catch {
+      } finally {
+        busy = false;
+      }
+    };
+    const t = setInterval(look, 4000);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [byob, tid, put, run]);
+
   async function ask(message: string, m: string, agents: string[]) {
     setErr("");
     setByob(null);
@@ -237,9 +269,10 @@ export function Bar({ state, active, initial, remember, fresh, go, say }: Props)
         )}
         {byob && (
           <ByobCard
-            key={byob.agent + msgs.length}
+            key={`${byob.agent}:${msgs.slice(lastAsk(msgs) + 1).filter((m) => m.author === byob.agent).length}`}
             b={byob}
             name={name(byob.agent)}
+            viaApp={!!state.connectorSeen && state.agents.find((a) => a.id === byob.agent)?.provider === "claude"}
             submit={(content) => step({ action: "manual", agent: byob.agent, content })}
             skip={() => step({ action: "skip", agent: byob.agent })}
           />
@@ -394,7 +427,7 @@ function Line({ m, name, copied, retry, go }: { m: Msg; name: string; copied: ()
   );
 }
 
-function ByobCard({ b, name, submit, skip }: { b: Byob; name: string; submit: (text: string) => void; skip: () => void }) {
+function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; viaApp: boolean; submit: (text: string) => void; skip: () => void }) {
   const [answer, setAnswer] = useState("");
   const [copied, setCopied] = useState(false);
   const [show, setShow] = useState(false);
@@ -430,6 +463,7 @@ function ByobCard({ b, name, submit, skip }: { b: Byob; name: string; submit: (t
         <li>Paste it in there and send.</li>
         <li>Copy the answer, come back, and tap Paste and pour.</li>
       </ol>
+      {viaApp && <p className="text-sm opacity-75">Or skip the carrying: in the Claude app, say &ldquo;check the bar&rdquo;. The answer lands here by itself.</p>}
       <textarea className="field" rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={`${name}'s answer`} aria-label={`${name}'s answer`} />
       {hint && (
         <p className="text-sm text-bad" role="alert">

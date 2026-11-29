@@ -32,12 +32,13 @@ Modes at The Bar: **Round** (they answer in turn and read each other), **Debate*
 | ChatGPT sign-in | Sign in with ChatGPT in the Back Bar. Fully automatic, on your own ChatGPT plan. | Included in ChatGPT Plus or Pro |
 | API key (top shelf) | Paste a key in the Back Bar. Fully automatic, on that AI's own model. | Gemini has a free tier; the others bill as you go |
 | BYOB | The hub writes the order, you carry it to that AI's own app and paste the answer back. | Free with the app you already use |
+| Claude app connector | The Claude app reaches into the hub and pours for Rye and Gin. Nothing to carry. | Your own Claude plan |
 | Well pour | Another stocked AI answers in that agent's role. Every reply is labeled as a well pour. | Whatever the well costs (free on Gemini) |
 | House account | Vercel AI Gateway runs every unstocked AI on its real model. | A card on file at Vercel |
 
 What the AI companies allow, as of November 2026:
 
-- **Claude**: no subscription sign-in for other apps. Key or BYOB only.
+- **Claude**: no subscription sign-in for other apps, so the hub never holds one. The Claude app can reach in as a custom connector instead (see below). Otherwise key or BYOB.
 - **ChatGPT**: "Sign in with ChatGPT" can run requests on a Plus or Pro plan. OpenAI offers it to open-source and locally hosted apps; a paid or remotely hosted closed app needs approval first (https://openai.com/form/sign-in-with-chatgpt-interest/). Built in: see below.
 - **Grok**: subscription sign-in exists in some coding tools through xAI's own Grok Build client; there is no listed client registration for a new app.
 - **Gemini**: free API key from Google AI Studio, no card. Google may use free-tier chats to improve its products.
@@ -72,6 +73,16 @@ Back Bar, ChatGPT, Yes, **Use my ChatGPT plan**. The hub uses OpenAI's open-sour
 - If it fails, `GET /api/selftest?token=<HUB_API_TOKEN>&signin=1` shows a note of the last sign-in step. The note never holds a code or a token.
 - The sign-in is stored encrypted with `HUB_SECRET` and renewed automatically. Sign out in the Back Bar, or disconnect Top Shelf in ChatGPT's settings.
 - The plan route is strict: no stored responses, no output cap, streaming only. Usage counts against your ChatGPT plan; manage it at https://chatgpt.com/settings/usage.
+
+## Hook up the Claude app (Rye and Gin)
+
+The hub serves a small MCP endpoint at `/api/mcp`. Add it to Claude as a custom connector and the Claude app can list the orders waiting on Rye and Gin, read each one, and pour the answers in, on your own Claude plan.
+
+- Back Bar, Claude, **Pour from the Claude app** shows the address and the key to paste. In Claude: Customize, Connectors, Add custom connector, "No sign in", then a request header `Authorization: Bearer <key>`.
+- Then say "check the bar" in any Claude chat with the connector on. A bar left open on that thread picks the answers up by itself.
+- The key is derived from `HUB_SECRET`. "Make a new key" in the same panel retires the old one.
+- Behind Vercel's login wall the Claude app needs a way through: add a Protection Bypass for Automation secret in the project's Deployment Protection settings and redeploy. The panel then shows a second header, `x-vercel-protection-bypass`. The wall stays up for everyone else.
+- The connector can read conversations and pour as Rye and Gin. It cannot pour as any other AI's agents.
 
 ## Hook up Moonshine (Muse)
 

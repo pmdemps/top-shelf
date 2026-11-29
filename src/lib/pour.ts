@@ -5,6 +5,7 @@ import { AGENTS, HOUSE_GATEWAY, PROVIDERS, WELL_GATEWAY, type Agent, type Provid
 import { dropConnection, getSettings, listConnections, saveConnection, setSetting, storageMode, type Connection } from "./db";
 import { Oops } from "./http";
 import { begin, complete, finish, planAsk, prepare, refused, signOut, sourceUrl } from "./siwc";
+import { connectorToken, resetConnector } from "./mcp";
 import { seal, unseal } from "./vault";
 
 const MAX_OUT = Number(process.env.MAX_OUTPUT_TOKENS ?? 4096);
@@ -243,6 +244,7 @@ export async function barState() {
     house: !!house(ctx),
     onboarded: ctx.settings.onboarded === true,
     museSeen: (ctx.settings.muse_seen as string) ?? null,
+    connectorSeen: (ctx.settings.connector_seen as string) ?? null,
   };
 }
 
@@ -355,6 +357,13 @@ export async function backbar(b: Record<string, unknown>, origin: URL) {
       return setSetting("onboarded", true).then(() => ({ ok: true }));
     case "muse":
       return { url: "/api/lastcall", token: process.env.HUB_API_TOKEN ?? null };
+    // What the owner pastes into the Claude app to add the hub as a custom connector.
+    // wall is the secret that lets a caller through Vercel's own login wall, when one has been made.
+    case "connector":
+      return { url: `${origin.origin}/api/mcp`, token: await connectorToken(), wall: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? null, hosted: !!process.env.VERCEL };
+    case "connector_reset":
+      await resetConnector();
+      return { url: `${origin.origin}/api/mcp`, token: await connectorToken(), wall: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? null, hosted: !!process.env.VERCEL };
     default:
       throw new Oops(400, "Unknown request.");
   }

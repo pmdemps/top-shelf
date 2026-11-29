@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE, validSession } from "./lib/auth";
 
-// Everything is behind the password except the login page, the two endpoints that check their
-// own token (the Muse brief and the health check), and the ChatGPT sign-in return, which checks
-// the one-time state value it issued.
-const OPEN = ["/login", "/api/login", "/api/lastcall", "/api/selftest", "/auth/callback"];
+// Everything is behind the password except the login page, the endpoints that check their own
+// key (the Muse brief, the health check and the Claude app connector), and the ChatGPT sign-in
+// return, which checks the one-time state value it issued.
+const OPEN = ["/login", "/api/login", "/api/lastcall", "/api/selftest", "/api/mcp", "/auth/callback"];
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

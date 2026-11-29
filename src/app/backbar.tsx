@@ -324,6 +324,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                 </p>
               )}
               {p.id === "muse" && <Brief seen={state.museSeen} say={say} />}
+              {p.id === "claude" && <ClaudeApp seen={state.connectorSeen} say={say} />}
               {back("ask")}
             </>
           )}
@@ -479,6 +480,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
               {p.mode === "byob" && <p className="text-sm text-sage">When it&apos;s their turn, you get an order to carry over to the {p.name} app.</p>}
               {p.mode === "well" && <p className="text-sm text-sage">{names} keep their own jobs. The well does the answering.</p>}
               {p.id === "muse" && <Brief seen={state.museSeen} say={say} />}
+              {p.id === "claude" && <ClaudeApp seen={state.connectorSeen} say={say} />}
               {test && <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{test}</p>}
               <div className="flex flex-wrap gap-2">
                 {p.mode === "account" && p.ok === false && (
@@ -529,6 +531,71 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
 }
 
 // The Muse app can't be called, but it can call the hub: this is what it needs.
+type Hookup = { url: string; token: string | null; wall: string | null; hosted: boolean };
+
+// How to add the hub to the Claude app as a custom connector, with the values to paste.
+function ClaudeApp({ seen, say }: { seen: string | null; say: (s: string) => void }) {
+  const [h, setH] = useState<Hookup | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    api<{ result: Hookup }>("/api/backbar", { action: "connector" }).then((r) => setH(r.result), () => {});
+  }, []);
+  const copy = async (text: string, done: string) => say((await copyText(text)) ? done : "Couldn't copy that.");
+  return (
+    <div className="rounded-lg border border-line p-3 text-sm space-y-2">
+      <p className="font-semibold">Pour from the Claude app</p>
+      <p className="text-sage">
+        The Claude app reaches into the hub and answers for Rye and Gin on your own Claude plan. Nothing to carry across, and the hub never holds a Claude sign-in.
+      </p>
+      {!open ? (
+        <button className="btn btn-sm" onClick={() => setOpen(true)}>
+          Show me how
+        </button>
+      ) : (
+        <>
+          <ol className="list-decimal pl-5 space-y-2">
+            <li>In Claude, open Customize, then Connectors, then Add custom connector.</li>
+            <li>
+              Name it Top Shelf and paste this address.{" "}
+              <button className="btn btn-sm" disabled={!h} onClick={() => h && copy(h.url, "Address copied.")}>
+                Copy address
+              </button>
+            </li>
+            <li>
+              Choose &ldquo;No sign in&rdquo;, then add a request header named <b>Authorization</b> with this value.{" "}
+              <button className="btn btn-sm" disabled={!h?.token} onClick={() => h?.token && copy(`Bearer ${h.token}`, "Value copied.")}>
+                Copy value
+              </button>
+            </li>
+            {h?.wall && (
+              <li>
+                Add a second header named <b>x-vercel-protection-bypass</b> with this value. It gets the Claude app past Vercel&apos;s login wall.{" "}
+                <button className="btn btn-sm" onClick={() => copy(h.wall!, "Value copied.")}>
+                  Copy value
+                </button>
+              </li>
+            )}
+            <li>In any Claude chat, turn the connector on and say &ldquo;check the bar&rdquo;.</li>
+          </ol>
+          {h?.hosted && !h.wall && (
+            <p className="text-xs text-sage">
+              If this hub sits behind Vercel&apos;s login wall, the Claude app needs a way through: in Vercel, open the project&apos;s Deployment Protection settings, add a Protection Bypass for Automation
+              secret, and redeploy. A second header then shows up here.
+            </p>
+          )}
+          <button
+            className="text-xs underline text-sage"
+            onClick={() => api<{ result: Hookup }>("/api/backbar", { action: "connector_reset" }).then((r) => (setH(r.result), say("New key made. The old one no longer works.")), () => {})}
+          >
+            Make a new key (the old one stops working)
+          </button>
+        </>
+      )}
+      <p className="text-xs text-sage">Last poured from the Claude app: {seen ? ago(seen) : "never"}.</p>
+    </div>
+  );
+}
+
 function Brief({ seen, say }: { seen: string | null; say: (s: string) => void }) {
   const [token, setToken] = useState("");
   useEffect(() => {

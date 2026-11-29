@@ -36,6 +36,7 @@ export type BarState = {
   wellNow: PourInfo | null;
   house: boolean;
   museSeen: string | null;
+  connectorSeen: string | null;
   source: string | null;
 };
 export type Thread = { id: string; title: string; preview: string | null; agents: string[]; pinned: boolean; created_at: string; updated_at: string };
@@ -80,6 +81,8 @@ export function pourLabel(m: Msg) {
       return `well pour, ${model}`;
     case "byob":
       return "BYOB";
+    case "app":
+      return m.meta?.model ? `from the Claude app, ${m.meta.model}` : "from the Claude app";
     case "error":
       return "couldn't pour";
     default:
