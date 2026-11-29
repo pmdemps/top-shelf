@@ -157,15 +157,26 @@ export async function finish(input: string) {
   const client_id = registering ? issued! : p.client_id;
 
   await dropSetting("siwc_pending"); // a code only works once
+  // OpenAI: keep the issued client ID even if the exchange fails, and reuse it on the next attempt.
+  if (registering) await setSetting("siwc_client", { client_id, sub: "", email: null } satisfies Saved);
   let tok: any;
   try {
     tok = await postForm(`${AUTH()}/api/accounts/oauth/token`, { grant_type: "authorization_code", client_id, code, code_verifier: p.verifier, redirect_uri: p.redirect, resource: RESOURCE });
   } catch (e) {
-    throw new Oops(400, withRaw("ChatGPT wouldn't finish that sign-in. Start it again.", (e as Error).message));
+    const raw = (e as Error).message;
+    throw new Oops(
+      400,
+      withRaw(
+        /invalid_grant/.test(raw)
+          ? "ChatGPT's sign-in code had already expired or been used. Tap Continue with ChatGPT again, and paste the new address back right away. The code only lasts a short time."
+          : "ChatGPT wouldn't finish that sign-in. Start it again.",
+        raw,
+      ),
+    );
   }
   const who = await identity(tok.id_token, client_id, p.nonce);
   const saved = settings.siwc_client as Saved | undefined;
-  if (!registering && saved && saved.sub !== who.sub) throw new Oops(400, "That's a different ChatGPT account from the one this hub is registered to. Choose \"Use a different account\" to switch.");
+  if (!registering && saved?.sub && saved.sub !== who.sub) throw new Oops(400, "That's a different ChatGPT account from the one this hub is registered to. Choose \"Use a different account\" to switch.");
   if (!String(tok.scope ?? q.get("scope") ?? "").split(/[\s+]+/).includes(PLAN_SCOPE))
     throw new Oops(400, "You're signed in, but plan use wasn't turned on for Top Shelf, so ChatGPT can't answer here. Start again and allow plan use, or pick BYOB or an API key.");
 
