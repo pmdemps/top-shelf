@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { lastAsk, plan } from "@/lib/round";
 import { Bartender, Bottle, Icon, TINT } from "./art";
-import { Md, api, copyText, pourLabel, short, type AgentInfo, type BarState, type Go, type Msg, type Thread } from "./ui";
+import { Md, api, copyText, readClip, pourLabel, short, type AgentInfo, type BarState, type Go, type Msg, type Thread } from "./ui";
 
 type Byob = { agent: string; app: string; appName: string; order: string };
 type Turn = { message?: Msg; byob?: Byob };
@@ -398,6 +398,12 @@ function ByobCard({ b, name, submit, skip }: { b: Byob; name: string; submit: (t
   const [answer, setAnswer] = useState("");
   const [copied, setCopied] = useState(false);
   const [show, setShow] = useState(false);
+  const [hint, setHint] = useState("");
+  const copy = () =>
+    copyText(b.order).then((ok) => {
+      setCopied(ok);
+      setShow(!ok);
+    });
   return (
     <div id="byob" className="paper p-4 space-y-3">
       <div className="flex items-center gap-3">
@@ -411,34 +417,38 @@ function ByobCard({ b, name, submit, skip }: { b: Byob; name: string; submit: (t
       </div>
       <ol className="list-decimal pl-5 space-y-2 text-sm">
         <li>
-          <button
-            className="btn btn-amber btn-sm"
-            onClick={async () => {
-              const ok = await copyText(b.order);
-              setCopied(ok);
-              setShow(!ok);
-            }}
-          >
+          {/* One tap: the order goes on the clipboard and the AI's own app opens. */}
+          <a className="btn btn-amber btn-sm" href={b.app} target="_blank" rel="noopener noreferrer" onClick={() => void copy()}>
             <Icon name="copy" className="w-4 h-4" />
-            {copied ? "Order copied" : "Copy the order"}
+            {copied ? `Copied. Open ${b.appName} again` : `Copy the order and open ${b.appName}`}
+          </a>{" "}
+          <button className="underline text-xs opacity-75" onClick={() => void copy()}>
+            Just copy
           </button>
           {show && <textarea readOnly className="field mt-2 h-28 text-xs" value={b.order} onFocus={(e) => e.target.select()} aria-label="The order" />}
         </li>
-        <li>
-          <a className="btn btn-sm" href={b.app} target="_blank" rel="noopener noreferrer">
-            Open {b.appName}
-          </a>{" "}
-          Paste it in and send.
-        </li>
-        <li>Copy the answer, come back here, and paste it below.</li>
+        <li>Paste it in there and send.</li>
+        <li>Copy the answer, come back, and tap Paste and pour.</li>
       </ol>
       <textarea className="field" rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={`${name}'s answer`} aria-label={`${name}'s answer`} />
+      {hint && (
+        <p className="text-sm text-bad" role="alert">
+          {hint}
+        </p>
+      )}
       <div className="flex gap-2">
-        <button className="btn btn-amber flex-1" disabled={!answer.trim()} onClick={() => submit(answer)}>
-          Pour it in
-        </button>
-        <button className="btn" onClick={() => navigator.clipboard.readText().then(setAnswer, () => {})}>
-          Paste
+        <button
+          className="btn btn-amber flex-1"
+          onClick={async () => {
+            // One tap: pour what's typed, or take the answer straight off the clipboard.
+            const text = answer.trim() || (await readClip());
+            if (!text) return setHint(`Copy ${name}'s answer first, then tap this.`);
+            if (text === b.order.trim()) return setHint(`That's still the order. Copy ${name}'s answer in ${b.appName}, then tap this.`);
+            setHint("");
+            submit(text);
+          }}
+        >
+          {answer.trim() ? "Pour it in" : "Paste and pour"}
         </button>
         <button className="btn" onClick={skip}>
           Skip

@@ -87,6 +87,15 @@ export function pourLabel(m: Msg) {
   }
 }
 
+// What's on the clipboard, or nothing if the browser won't say.
+export async function readClip() {
+  try {
+    return ((await navigator.clipboard?.readText?.()) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
 export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);

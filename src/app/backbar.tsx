@@ -2,21 +2,13 @@
 // The Back Bar: "Who's drinking?" Walks through each AI and how it pours.
 import { useEffect, useState } from "react";
 import { Bottle } from "./art";
-import { ago, api, copyText, short, type BarState, type Go, type ProviderInfo } from "./ui";
+import { ago, api, copyText, readClip, short, type BarState, type Go, type ProviderInfo } from "./ui";
 
 type Result = Record<string, unknown> | null;
 type Send = (body: Record<string, unknown>, keepError?: boolean) => Promise<Result>;
 type Auth = { url: string; manual: boolean };
 const USAGE_URL = "https://chatgpt.com/settings/usage";
 const SIGNING_IN = "ts.signin";
-// What's on the clipboard, or nothing if the browser won't say.
-const clipboard = async () => {
-  try {
-    return ((await navigator.clipboard?.readText?.()) ?? "").trim();
-  } catch {
-    return "";
-  }
-};
 const remember = (on: boolean) => {
   try {
     if (on) localStorage.setItem(SIGNING_IN, String(Date.now()));
@@ -371,7 +363,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                       disabled={busy || finishing}
                       onClick={async () => {
                         // One tap: take the address off the clipboard and finish. Falls back to the box above.
-                        const clip = /(code|error)=/.test(pasted) ? pasted : await clipboard();
+                        const clip = /(code|error)=/.test(pasted) ? pasted : await readClip();
                         setPasted(clip);
                         if (/(code|error)=/.test(clip)) void finishSignIn(clip);
                         else say("Copy the address of the page that wouldn't load first.");
@@ -428,7 +420,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                   disabled={busy}
                   onClick={async () => {
                     // One tap: use what's typed, or take the key off the clipboard.
-                    const k = key.trim().length >= 12 ? key.trim() : await clipboard();
+                    const k = key.trim().length >= 12 ? key.trim() : await readClip();
                     if (k.length < 12 || /\s/.test(k)) return say("Copy the key first, then tap this.");
                     setKey(k);
                     void stock(k);

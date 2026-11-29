@@ -650,3 +650,12 @@ select {
   }
 }
 }
+
+/* Warnings on paper need a darker red than the one used on the dark walls.
+   It sits with the utilities so it can outrank the plain text-bad colour. */
+@layer utilities {
+  .paper .text-bad,
+  .check .text-bad {
+    color: #8a2417;
+  }
+}
