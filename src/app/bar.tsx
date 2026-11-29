@@ -272,7 +272,10 @@ export function Bar({ state, active, initial, remember, fresh, go, say }: Props)
             key={`${byob.agent}:${msgs.slice(lastAsk(msgs) + 1).filter((m) => m.author === byob.agent).length}`}
             b={byob}
             name={name(byob.agent)}
-            viaApp={!!state.connectorSeen && state.agents.find((a) => a.id === byob.agent)?.provider === "claude"}
+            viaApp={(() => {
+              const prov = state.agents.find((a) => a.id === byob.agent)?.provider ?? "";
+              return state.connectorSeen?.[prov] ? (state.providers.find((p) => p.id === prov)?.name ?? null) : null;
+            })()}
             submit={(content) => step({ action: "manual", agent: byob.agent, content })}
             skip={() => step({ action: "skip", agent: byob.agent })}
           />
@@ -427,7 +430,7 @@ function Line({ m, name, copied, retry, go }: { m: Msg; name: string; copied: ()
   );
 }
 
-function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; viaApp: boolean; submit: (text: string) => void; skip: () => void }) {
+function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; viaApp: string | null; submit: (text: string) => void; skip: () => void }) {
   const [answer, setAnswer] = useState("");
   const [copied, setCopied] = useState(false);
   const [show, setShow] = useState(false);
@@ -463,7 +466,11 @@ function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; vi
         <li>Paste it in there and send.</li>
         <li>Copy the answer, come back, and tap Paste and pour.</li>
       </ol>
-      {viaApp && <p className="text-sm opacity-75">Or skip the carrying: in the Claude app, say &ldquo;check the bar&rdquo;. The answer lands here by itself.</p>}
+      {viaApp && (
+        <p className="text-sm opacity-75">
+          Or skip the carrying: in the {viaApp} app, say &ldquo;check the bar&rdquo;. The answer lands here by itself.
+        </p>
+      )}
       <textarea className="field" rows={3} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={`${name}'s answer`} aria-label={`${name}'s answer`} />
       {hint && (
         <p className="text-sm text-bad" role="alert">

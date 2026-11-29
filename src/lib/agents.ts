@@ -117,7 +117,7 @@ export const PROVIDERS: Record<
     app: "https://claude.ai/new",
     keyUrl: "https://platform.claude.com/settings/keys",
     keyNote: "Automatic. Prepaid credits from Anthropic, separate from a Claude subscription.",
-    block: "No sign-in here: Anthropic keeps a Claude plan to its own apps. The Claude app can reach in and pour for Rye and Gin instead, on your plan. See below.",
+    block: "No sign-in here: Anthropic keeps a Claude plan to its own apps. The Claude app can reach in and pour for Rye and Gin instead, on your own account. See below.",
   },
   gemini: {
     name: "Gemini",
@@ -133,7 +133,7 @@ export const PROVIDERS: Record<
     app: "https://grok.com/",
     keyUrl: "https://console.x.ai/",
     keyNote: "Automatic. xAI bills as you go, separate from SuperGrok or X Premium.",
-    block: "No sign-in here. Grok's subscription sign-in runs through xAI's own Grok Build client, with no listed way for a new app to register.",
+    block: "No sign-in here. Grok's subscription sign-in runs through xAI's own Grok Build client, with no listed way for a new app to register. The Grok app can reach in and pour for Mezcal instead, if your Grok plan includes custom connectors. See below.",
   },
   muse: {
     name: "Muse",
@@ -141,6 +141,6 @@ export const PROVIDERS: Record<
     app: "https://muse.ai/",
     keyUrl: "https://dev.meta.ai/api-keys/",
     keyNote: "Automatic. Meta bills as you go, separate from the Muse app. Models ending in -contributor cost less, but Meta trains on those chats.",
-    block: "A key pours Muse Spark, the model the Muse app runs on, without your Muse's memory or connections. Your own Muse joins by BYOB, and it can pull the daily brief.",
+    block: "A key pours Muse Spark, the model the Muse app runs on, without your Muse's memory or connections. Your own Muse can reach in and pour for Moonshine on your own account, and pull the daily brief. See below.",
   },
 };

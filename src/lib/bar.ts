@@ -154,16 +154,18 @@ export async function act(b: Record<string, unknown>) {
   }
 }
 
-// --- The Claude app connector ---------------------------------------------------
-// The Claude app reaches into the hub and pours for Claude's own agents, on the owner's Claude plan.
-// The hub never holds a Claude sign-in; it only answers the app's questions and takes its replies.
-const mine = () => AGENTS.filter((a) => a.provider === "claude");
-function own(agentId: string) {
-  if (!mine().some((a) => a.id === agentId)) throw new Oops(403, `The Claude app pours for ${mine().map((a) => a.name).join(" and ")} only.`);
+// --- App connectors -------------------------------------------------------------
+// An AI's own app (Claude, Muse, Grok) reaches into the hub and pours for that AI's own agents, signed in
+// as the owner on the owner's own account. The hub never holds a sign-in for it; it only hands the app its
+// orders and takes its replies. Each app's key lets it pour for its own agents and nobody else's.
+const mine = (provider: string) => AGENTS.filter((a) => a.provider === provider);
+const namesOf = (provider: string) => mine(provider).map((a) => a.name).join(" and ");
+function own(provider: string, agentId: string) {
+  if (!mine(provider).some((a) => a.id === agentId)) throw new Oops(403, `This connector pours for ${namesOf(provider)} only.`);
 }
 
-// Rounds from the last three days where a Claude agent still owes a reply.
-export async function openOrders() {
+// Rounds from the last three days where one of this AI's agents still owes a reply.
+export async function openOrders(provider: string) {
   const since = new Date(Date.now() - 3 * 864e5).toISOString();
   const threads = (await db.listThreads()).filter((t) => t.updated_at >= since).slice(0, 12);
   const all = await Promise.all(
@@ -171,7 +173,7 @@ export async function openOrders() {
       const ms = await db.getMessages(t.id, 80);
       const steps = plan(ms);
       const ask = ms[lastAsk(ms)];
-      return mine().flatMap((a) => {
+      return mine(provider).flatMap((a) => {
         const at = steps.findIndex((s) => "agent" in s && s.agent === a.id);
         if (at < 0) return [];
         const ahead = steps.slice(0, at).flatMap((s) => ("agent" in s ? [getAgent(s.agent)?.name ?? s.agent] : []));
@@ -182,19 +184,19 @@ export async function openOrders() {
   return all.flat();
 }
 
-export async function orderForApp(thread: string, agentId: string) {
-  own(agentId);
+export async function orderForApp(provider: string, thread: string, agentId: string) {
+  own(provider, agentId);
   const { agent, seen } = await seat(thread, agentId);
   return orderFor(agent, seen);
 }
 
-export async function pourFromApp(thread: string, agentId: string, answer: string, model?: string) {
-  own(agentId);
+export async function pourFromApp(provider: string, thread: string, agentId: string, answer: string, model?: string) {
+  own(provider, agentId);
   const { agent } = await seat(thread, agentId);
   const text = answer.trim();
   if (!text) throw new Oops(400, "The answer is empty.");
   if (text.length > 30_000) throw new Oops(400, "That answer is too long for the bar. Keep it under 30,000 characters.");
-  return reply(thread, agent.id, text, { pour: "app", model: model?.trim().slice(0, 60) || undefined });
+  return reply(thread, agent.id, text, { pour: "app", app: PROVIDERS[agent.provider].name, model: model?.trim().slice(0, 60) || undefined });
 }
 
 export async function recentForApp() {

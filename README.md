@@ -32,7 +32,7 @@ Modes at The Bar: **Round** (they answer in turn and read each other), **Debate*
 | ChatGPT sign-in | Sign in with ChatGPT in the Back Bar. Fully automatic, on your own ChatGPT plan. | Included in ChatGPT Plus or Pro |
 | API key (top shelf) | Paste a key in the Back Bar. Fully automatic, on that AI's own model. | Gemini has a free tier; the others bill as you go |
 | BYOB | The hub writes the order, you carry it to that AI's own app and paste the answer back. | Free with the app you already use |
-| Claude app connector | The Claude app reaches into the hub and pours for Rye and Gin. Nothing to carry. | Your own Claude plan |
+| App connector | The AI's own app (Claude, Muse, Grok) reaches into the hub and pours for its agents. Nothing to carry. | Your own account with that AI |
 | Well pour | Another stocked AI answers in that agent's role. Every reply is labeled as a well pour. | Whatever the well costs (free on Gemini) |
 | House account | Vercel AI Gateway runs every unstocked AI on its real model. | A card on file at Vercel |
 
@@ -74,15 +74,18 @@ Back Bar, ChatGPT, Yes, **Use my ChatGPT plan**. The hub uses OpenAI's open-sour
 - The sign-in is stored encrypted with `HUB_SECRET` and renewed automatically. Sign out in the Back Bar, or disconnect Top Shelf in ChatGPT's settings.
 - The plan route is strict: no stored responses, no output cap, streaming only. Usage counts against your ChatGPT plan; manage it at https://chatgpt.com/settings/usage.
 
-## Hook up the Claude app (Rye and Gin)
+## Hook up an AI's own app (Claude, Muse, Grok)
 
-The hub serves a small MCP endpoint at `/api/mcp`. Add it to Claude as a custom connector and the Claude app can list the orders waiting on Rye and Gin, read each one, and pour the answers in, on your own Claude plan.
+The hub serves a small MCP endpoint at `/api/mcp`. Add it to an AI's own app as a custom connector and that app can list the orders waiting on its agents, read each one, and pour the answers in, signed in as you on your own account. The hub never holds a sign-in for it.
 
-- Back Bar, Claude, **Pour from the Claude app** shows the address and the key to paste. In Claude: Customize, Connectors, Add custom connector, "No sign in", then a request header `Authorization: Bearer <key>`.
-- Then say "check the bar" in any Claude chat with the connector on. A bar left open on that thread picks the answers up by itself.
-- The key is derived from `HUB_SECRET`. "Make a new key" in the same panel retires the old one.
-- Behind Vercel's login wall the Claude app needs a way through: add a Protection Bypass for Automation secret in the project's Deployment Protection settings and redeploy. The panel then shows a second header, `x-vercel-protection-bypass`. The wall stays up for everyone else.
-- The connector can read conversations and pour as Rye and Gin. It cannot pour as any other AI's agents.
+- Back Bar, then the AI's card, **Pour from the ... app** shows what to paste. Each app has its own key and can pour for its own agents only: Claude for Rye and Gin, Muse for Moonshine, Grok for Mezcal.
+- **Claude**: Customize, Connectors, Add custom connector, "No sign in", then a request header `Authorization: Bearer <key>`.
+- **Muse**: ask Muse in a chat to create a custom connector, and give it the message the panel copies for you.
+- **Grok**: Connectors, New Connector, Custom, and paste the address the panel copies. That address has the key inside it (`/api/mcp/<key>`), so treat it like a password. Custom connectors depend on your Grok plan.
+- Then say "check the bar" in that app. A bar left open on the thread picks the answers up by itself.
+- Keys are derived from `HUB_SECRET`. "Make a new key" in the panel retires the old one.
+- Behind Vercel's login wall an app needs a way through: add a Protection Bypass for Automation secret in the project's Deployment Protection settings and redeploy. The panels then include it. The wall stays up for everyone else.
+- ChatGPT's free and Go plans can't add a custom server, and Gemini's app has no such feature, so those two have no panel.
 
 ## Hook up Moonshine (Muse)
 

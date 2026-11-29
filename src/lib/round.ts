@@ -1,5 +1,5 @@
 // The rules of a round, shared by the browser and the server.
-export type Meta = { agents?: string[]; mode?: string; pour?: string; model?: string };
+export type Meta = { agents?: string[]; mode?: string; pour?: string; model?: string; app?: string };
 export type Msg = { id: string; thread?: string; author: string; content: string; meta: Meta | null; created_at: string };
 export type Step = { agent: string } | { judge: true };
 
