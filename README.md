@@ -82,6 +82,7 @@ The hub serves a small MCP endpoint at `/api/mcp`. Add it to an AI's own app as 
 - **Claude**: Customize, Connectors, Add custom connector, "No sign in", then a request header `Authorization: Bearer <key>`.
 - **Muse**: send Muse the message the panel copies. It sets up the connector and asks for an API key; paste the key from **Copy key**. The key never goes into the chat.
 - **Grok**: Connectors, New Connector, Custom, and paste the address the panel copies. That address has the key inside it (`/api/mcp/<key>`), so treat it like a password. Custom connectors depend on your Grok plan.
+- **Shared brain:** the same connector gives every app a shared notebook (the Cellar: `save_note`, `find_notes`) and a job board (the Tab: `hand_off`, `my_jobs`, `update_job`). Say "save this for later" in one app, then "pick up my jobs" or "what did Claude decide about X" in another. Each app pays for itself on its own plan.
 - Then say "check the bar" in that app. A bar left open on the thread picks the answers up by itself.
 - The endpoint takes the key from a bearer header, any other header, Basic auth, the address, or a query parameter, whichever the app uses. A refused caller is logged with header names only, never values.
 - Keys are derived from `HUB_SECRET`. "Make a new key" in the panel retires the old one.
