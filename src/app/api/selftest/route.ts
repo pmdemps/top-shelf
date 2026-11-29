@@ -4,6 +4,7 @@ import { validApiToken } from "@/lib/auth";
 import * as db from "@/lib/db";
 import { barState } from "@/lib/pour";
 import { plan } from "@/lib/round";
+import { probe } from "@/lib/siwc";
 import { seal, unseal } from "@/lib/vault";
 
 export async function GET(req: Request) {
@@ -59,5 +60,10 @@ export async function GET(req: Request) {
     const s = await barState();
     state = { storage: s.storage, pours: Object.fromEntries(s.agents.map((a) => [a.id, a.pour.kind])), gateway: s.gateway, house: s.house, onboarded: s.onboarded };
   });
-  return Response.json({ ok: Object.values(checks).every((v) => v === "ok"), checks, state });
+  const extra: Record<string, unknown> = {};
+  if (new URL(req.url).searchParams.get("probe") === "chatgpt") {
+    const settings = await db.getSettings();
+    extra.signin = { last: settings.siwc_last ?? null, attempt_open: !!settings.siwc_pending, signed_in: !!settings.siwc_cred, probe: await probe(`https://${req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "localhost"}`) };
+  }
+  return Response.json({ ok: Object.values(checks).every((v) => v === "ok"), checks, state, ...extra });
 }

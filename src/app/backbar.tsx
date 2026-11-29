@@ -5,7 +5,7 @@ import { Bottle } from "./art";
 import { ago, api, copyText, short, type BarState, type Go, type ProviderInfo } from "./ui";
 
 type Result = Record<string, unknown> | null;
-type Send = (body: Record<string, unknown>) => Promise<Result>;
+type Send = (body: Record<string, unknown>, keepError?: boolean) => Promise<Result>;
 type Auth = { url: string; manual: boolean };
 const USAGE_URL = "https://chatgpt.com/settings/usage";
 const CARD_URL = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%3Fmodal%3Dadd-credit-card";
@@ -29,9 +29,9 @@ export function BackBar({ state, apply, focus, say, go }: { state: BarState; app
     if (focus) document.getElementById(`bb-${focus}`)?.scrollIntoView({ block: "center" });
   }, [focus]);
 
-  const send: Send = async (body) => {
+  const send: Send = async (body, keepError) => {
     setBusy(true);
-    setErr("");
+    if (!keepError) setErr("");
     try {
       const r = await api<{ result: Result; state: BarState }>("/api/backbar", body);
       apply(r.state);
@@ -175,8 +175,8 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
     setStep(null);
     next();
   }
-  async function stock() {
-    const r = await send({ action: "key", provider: p.id, key });
+  async function stock(k = key) {
+    const r = await send({ action: "key", provider: p.id, key: k });
     if (!r) return;
     setKey("");
     setStep(null);
@@ -185,16 +185,17 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
       next();
     }
   }
-  async function signIn(fresh = false) {
-    const r = await send({ action: "signin", fresh });
+  async function signIn(fresh = false, keepError = false) {
+    const r = await send({ action: "signin", fresh }, keepError);
     if (!r) return;
     setAuth(r as unknown as Auth);
     setPasted("");
     setStep("signin");
   }
-  async function finishSignIn() {
-    const r = await send({ action: "signin_finish", url: pasted });
-    if (!r) return;
+  async function finishSignIn(address = pasted) {
+    const r = await send({ action: "signin_finish", url: address });
+    // Each try works once. After a miss, line up a fresh one so Continue with ChatGPT is live again.
+    if (!r) return signIn(false, true);
     setPasted("");
     setAuth(null);
     setStep(null);
@@ -284,7 +285,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                 {auth.manual ? (
                   <li>
                     Your browser then stops on a page that won&apos;t load. That&apos;s the finish line. Copy that page&apos;s address (it starts with http://127.0.0.1) and come
-                    back to this tab.
+                    straight back to this tab. <b>Be quick:</b> the address only works for a short time.
                   </li>
                 ) : (
                   <li>You land back in Top Shelf, signed in.</li>
@@ -303,11 +304,18 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                     spellCheck={false}
                   />
                   <div className="flex gap-2 items-center">
-                    <button className="btn btn-amber flex-1" disabled={busy || !/(code|error)=/.test(pasted)} onClick={finishSignIn}>
-                      {busy ? "Finishing" : "Finish sign-in"}
-                    </button>
-                    <button className="btn" onClick={() => navigator.clipboard.readText().then(setPasted, () => {})}>
-                      Paste
+                    <button
+                      className="btn btn-amber flex-1"
+                      disabled={busy}
+                      onClick={async () => {
+                        // One tap: take the address off the clipboard and finish. Falls back to the box above.
+                        const clip = /(code|error)=/.test(pasted) ? pasted : await navigator.clipboard.readText().catch(() => "");
+                        setPasted(clip);
+                        if (/(code|error)=/.test(clip)) void finishSignIn(clip);
+                        else say("Copy the address of the page that wouldn't load first.");
+                      }}
+                    >
+                      {busy ? "Finishing" : "Paste and finish"}
                     </button>
                   </div>
                 </>
@@ -315,7 +323,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
               <p className="text-xs text-sage">
                 Your ChatGPT password never passes through this app, and the sign-in is stored encrypted.{" "}
                 <button className="underline" disabled={busy} onClick={() => signIn(true)}>
-                  Use a different account
+                  Start over with a new registration
                 </button>
               </p>
               {back("yes")}
@@ -330,7 +338,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                   </a>
                 </li>
                 <li>Create a key there and copy it.</li>
-                <li>Come back and paste it here.</li>
+                <li>Come back and tap the button below. It takes the key straight off your clipboard.</li>
               </ol>
               <input
                 className="field font-mono"
@@ -345,8 +353,18 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
               />
               <p className="text-xs text-sage">Stored encrypted. It&apos;s only ever sent to {p.maker}.</p>
               <div className="flex gap-2 items-center">
-                <button className="btn btn-amber flex-1" disabled={busy || key.trim().length < 12} onClick={stock}>
-                  {busy ? "Checking the key" : "Stock it"}
+                <button
+                  className="btn btn-amber flex-1"
+                  disabled={busy}
+                  onClick={async () => {
+                    // One tap: use what's typed, or take the key off the clipboard.
+                    const k = key.trim().length >= 12 ? key.trim() : (await navigator.clipboard.readText().catch(() => "")).trim();
+                    if (k.length < 12 || /\s/.test(k)) return say("Copy the key first, then tap this.");
+                    setKey(k);
+                    void stock(k);
+                  }}
+                >
+                  {busy ? "Checking the key" : key.trim().length >= 12 ? "Stock it" : "Paste and stock it"}
                 </button>
                 {back("yes")}
               </div>

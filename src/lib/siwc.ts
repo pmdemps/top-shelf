@@ -61,10 +61,15 @@ async function postForm(url: string, fields: Record<string, string>) {
   } catch {}
   if (!res.ok) {
     const code = typeof body?.error === "string" ? body.error : (body?.error?.code ?? "");
-    throw new Error(`${res.status} ${code} ${String(body?.error_description ?? body?.error?.message ?? (code ? "" : text)).slice(0, 200)}`.trim());
+    const said = `${res.status} ${code} ${String(body?.error_description ?? body?.error?.message ?? body?.message ?? (code ? "" : text)).slice(0, 200)}`.trim();
+    // Kept for the troubleshooting note: OpenAI's own words, with nothing secret in them.
+    throw Object.assign(new Error(said), { status: res.status, body: text.slice(0, 400), ray: res.headers.get("cf-ray") ?? res.headers.get("x-request-id") });
   }
   return body;
 }
+
+// The last thing that happened during a sign-in, kept so a failure can be diagnosed. Never holds a code or a token.
+const note = (o: Record<string, unknown>) => setSetting("siwc_last", { at: new Date().toISOString(), ...o }).catch(() => {});
 
 // Turn a refusal from the ChatGPT plan route into plain words, keeping OpenAI's own text underneath.
 async function failed(res: Response) {
@@ -141,11 +146,18 @@ export async function finish(input: string) {
   const settings = await getSettings();
   const sealed = settings.siwc_pending as string | undefined;
   const p = sealed ? (JSON.parse(await unseal(sealed)) as Pending) : null;
-  if (!p || Date.now() - p.at > 30 * 60_000) throw new Oops(400, "That sign-in attempt has expired. Start it again.");
+  if (!p || Date.now() - p.at > 30 * 60_000) {
+    await note({ step: "no_attempt", had: !!p });
+    throw new Oops(400, "That sign-in attempt is used up. Tap Continue with ChatGPT again, then paste the new address.");
+  }
   const q = answer(input);
-  if (q.get("state") !== p.state)
-    throw new Oops(400, "That address doesn't belong to this sign-in attempt. Copy the whole address of the page that wouldn't load. It starts with http://127.0.0.1.");
+  const seconds = Math.round((Date.now() - p.at) / 1000);
+  if (q.get("state") !== p.state) {
+    await note({ step: "state_mismatch", seconds, has_code: q.has("code"), has_state: q.has("state") });
+    throw new Oops(400, "That address is from an earlier try. Tap Continue with ChatGPT again, then paste the new address. It starts with http://127.0.0.1.");
+  }
   if (q.get("error")) {
+    await note({ step: "callback_error", seconds, error: q.get("error"), detail: (q.get("error_description") ?? "").slice(0, 200) });
     await dropSetting("siwc_pending");
     throw new Oops(400, q.get("error") === "access_denied" ? "The ChatGPT sign-in was declined, so nothing changed." : `ChatGPT stopped the sign-in: ${q.get("error_description") ?? q.get("error")}`);
   }
@@ -164,6 +176,8 @@ export async function finish(input: string) {
     tok = await postForm(`${AUTH()}/api/accounts/oauth/token`, { grant_type: "authorization_code", client_id, code, code_verifier: p.verifier, redirect_uri: p.redirect, resource: RESOURCE });
   } catch (e) {
     const raw = (e as Error).message;
+    const x = e as { status?: number; body?: string; ray?: string | null };
+    await note({ step: "exchange_failed", seconds, registering, status: x.status ?? null, body: x.body ?? raw, ray: x.ray ?? null, code_chars: code.length, client: `${client_id.slice(0, 12)}…` });
     throw new Oops(
       400,
       withRaw(
@@ -177,8 +191,10 @@ export async function finish(input: string) {
   const who = await identity(tok.id_token, client_id, p.nonce);
   const saved = settings.siwc_client as Saved | undefined;
   if (!registering && saved?.sub && saved.sub !== who.sub) throw new Oops(400, "That's a different ChatGPT account from the one this hub is registered to. Choose \"Use a different account\" to switch.");
-  if (!String(tok.scope ?? q.get("scope") ?? "").split(/[\s+]+/).includes(PLAN_SCOPE))
+  if (!String(tok.scope ?? q.get("scope") ?? "").split(/[\s+]+/).includes(PLAN_SCOPE)) {
+    await note({ step: "no_plan_scope", seconds, scope: String(tok.scope ?? "").slice(0, 200) });
     throw new Oops(400, "You're signed in, but plan use wasn't turned on for Top Shelf, so ChatGPT can't answer here. Start again and allow plan use, or pick BYOB or an API key.");
+  }
 
   const cred: Cred = {
     client_id,
@@ -213,6 +229,7 @@ export async function finish(input: string) {
     }
   }
   await saveConnection({ provider: "chatgpt", mode: "account", secret: null, hint: null, model: model ?? models[0] ?? null, models, meta: { ok: !!model, error, account: true, email: who.email }, updated_at: "" });
+  await note({ step: "signed_in", seconds, registering, pours: !!model, model, models: models.length, problem: error ? error.slice(0, 300) : null });
   const welcome = settings.siwc_welcomed !== true;
   if (welcome) await setSetting("siwc_welcomed", true);
   return { ok: !!model, model, email: who.email, error, welcome, from: p.from };
@@ -246,6 +263,29 @@ async function identity(jwt: unknown, audience: string, nonce: string) {
   const fits = claims.iss === AUTH() && [claims.aud].flat().includes(audience) && Number(claims.exp) * 1000 > Date.now() - 60_000 && claims.nonce === nonce && !!claims.sub;
   if (!signed || !fits) throw bad;
   return { sub: String(claims.sub), email: claims.email ? String(claims.email) : null };
+}
+
+// For the health check: asks OpenAI's sign-in server two harmless questions with a made-up code, to see
+// how it answers from this server and whether it knows the saved registration. Nothing real is sent.
+export async function probe(origin?: string) {
+  const saved = (await getSettings()).siwc_client as Saved | undefined;
+  const out: Record<string, unknown> = { saved_client: saved ? `${saved.client_id.slice(0, 12)}…` : null };
+  const ask = async (name: string, client_id: string) => {
+    try {
+      const res = await fetch(`${AUTH()}/api/accounts/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) },
+        body: new URLSearchParams({ grant_type: "authorization_code", client_id, code: "probe-not-a-real-code", code_verifier: rand(48), redirect_uri: DEAD_END, resource: RESOURCE }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      out[name] = { status: res.status, body: (await res.text()).slice(0, 300), cors: res.headers.get("access-control-allow-origin"), type: res.headers.get("content-type") };
+    } catch (e) {
+      out[name] = { failed: String(e).slice(0, 200) };
+    }
+  };
+  await ask("made_up_client", "oaiapp_probe_does_not_exist");
+  if (saved) await ask("saved_client_answer", saved.client_id);
+  return out;
 }
 
 // --- Keeping the sign-in alive -------------------------------------------------
