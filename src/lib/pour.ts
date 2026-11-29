@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // The pouring engine: decides how each agent gets its answer, and talks to each AI company's API.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { generateText } from "ai";
 import { AGENTS, HOUSE_GATEWAY, PROVIDERS, WELL_GATEWAY, type Agent, type ProviderId } from "./agents";
 import { dropConnection, getSettings, listConnections, saveConnection, setSetting, storageMode, type Connection } from "./db";
@@ -9,11 +10,19 @@ import { APPS, connectorToken, resetConnector } from "./mcp";
 import { seal, unseal } from "./vault";
 
 const MAX_OUT = Number(process.env.MAX_OUTPUT_TOKENS ?? 4096);
+// How long one model gets to answer a pour before the next one is tried.
+const TRY_FIRST_MS = Number(process.env.POUR_TRY_MS ?? 60_000);
+const TRY_NEXT_MS = Math.round(TRY_FIRST_MS / 2);
 // The *_BASE_URL overrides exist for tests and proxies.
 const base = (env: string, url: string) => (process.env[env] ?? url).replace(/\/$/, "");
 
+// A pour can set a tighter limit for every request it makes, so a model that hangs gets cut off and the
+// next one gets a turn, instead of the whole round sitting there for minutes.
+const limit = new AsyncLocalStorage<AbortSignal>();
+
 async function call(url: string, init: RequestInit = {}) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(100_000) });
+  const tight = limit.getStore();
+  const res = await fetch(url, { ...init, signal: tight ? AbortSignal.any([tight, AbortSignal.timeout(100_000)]) : AbortSignal.timeout(100_000) });
   const text = await res.text();
   let body: any = null;
   try {
@@ -221,14 +230,15 @@ export async function pour(p: Pour, ctx: Ctx, system: string, prompt: string) {
   else if (p.kind === "direct") {
     const c = ctx.conns[p.provider!]!;
     const key = await unseal(c.secret!);
-    // When the chosen model is swamped, the next two on the key's list get a turn. p.model ends up
-    // naming whichever one answered, so the reply is labelled with the truth.
+    // When the chosen model is swamped or hangs, the next two on the key's list get a turn. p.model ends up
+    // naming whichever one answered, so the reply is labelled with the truth. The first try gets a minute,
+    // the backups half that, so the worst case is two minutes, not five.
     const list = c.models ?? [];
     const line = [p.model!, ...list.slice(list.indexOf(p.model!) + 1).slice(0, 2)];
-    for (;;) {
+    for (let n = 0; ; n++) {
       const m = line.shift()!;
       try {
-        text = await API[p.provider!]!.ask(key, m, system, prompt);
+        text = await limit.run(AbortSignal.timeout(n ? TRY_NEXT_MS : TRY_FIRST_MS), () => API[p.provider!]!.ask(key, m, system, prompt));
         p.model = m;
         break;
       } catch (e) {
