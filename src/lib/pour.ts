@@ -13,7 +13,7 @@ const MAX_OUT = Number(process.env.MAX_OUTPUT_TOKENS ?? 4096);
 const base = (env: string, url: string) => (process.env[env] ?? url).replace(/\/$/, "");
 
 async function call(url: string, init: RequestInit = {}) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(240_000) });
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(100_000) });
   const text = await res.text();
   let body: any = null;
   try {
@@ -146,6 +146,15 @@ function shortlist(p: ProviderId, ids: string[]) {
   return [...all.filter((id) => !held(id)), ...all.filter(held)];
 }
 
+// Busy, not broken: the model is swamped, over its limit for the moment, or too slow to answer.
+// The key is fine, so the next model down gets a turn and the key isn't marked as failing.
+const transient = (e: unknown) => {
+  const raw = String((e as Error)?.message ?? e);
+  return /^(408|429|500|502|503|504|529)\b|overloaded|high demand|unavailable|timeout|timed out|aborted/i.test(raw) && !/credit|billing|balance|insufficient_quota|payment/i.test(raw);
+};
+const within = <T>(ms: number, job: Promise<T>) =>
+  Promise.race([job, new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout: no answer in time")), ms))]);
+
 // Turn a provider error into something a person can act on, keeping the original underneath.
 export function explain(e: unknown) {
   if ((e as { friendly?: boolean })?.friendly) return String((e as Error).message); // already in plain words
@@ -156,6 +165,8 @@ export function explain(e: unknown) {
       ? "The house account isn't set up here."
       : /^401|api key|unauthenticated|unauthorized/i.test(raw)
       ? "That key was rejected."
+      : /^(503|529)\b|overloaded|high demand/i.test(raw)
+        ? "That AI is swamped right now. Try again in a minute."
       : /^402|^429|quota|credit|billing|balance|rate.?limit|exhausted/i.test(raw)
         ? "Out of credits, or over the limit for now."
         : /timeout|aborted/i.test(raw)
@@ -207,8 +218,24 @@ export function resolve(agent: Agent, ctx: Ctx): Pour {
 export async function pour(p: Pour, ctx: Ctx, system: string, prompt: string) {
   let text: string;
   if (p.kind === "direct" && p.plan) text = await planAsk(p.model!, system, prompt);
-  else if (p.kind === "direct") text = await API[p.provider!]!.ask(await unseal(ctx.conns[p.provider!]!.secret!), p.model!, system, prompt);
-  else if (p.kind === "gateway") text = (await generateText({ model: p.model!, system, prompt, maxOutputTokens: MAX_OUT })).text;
+  else if (p.kind === "direct") {
+    const c = ctx.conns[p.provider!]!;
+    const key = await unseal(c.secret!);
+    // When the chosen model is swamped, the next two on the key's list get a turn. p.model ends up
+    // naming whichever one answered, so the reply is labelled with the truth.
+    const list = c.models ?? [];
+    const line = [p.model!, ...list.slice(list.indexOf(p.model!) + 1).slice(0, 2)];
+    for (;;) {
+      const m = line.shift()!;
+      try {
+        text = await API[p.provider!]!.ask(key, m, system, prompt);
+        p.model = m;
+        break;
+      } catch (e) {
+        if (!line.length || !transient(e)) throw e;
+      }
+    }
+  } else if (p.kind === "gateway") text = (await generateText({ model: p.model!, system, prompt, maxOutputTokens: MAX_OUT })).text;
   else throw new Error("Nothing is stocked to pour from.");
   if (!text.trim()) throw new Error("The reply came back empty.");
   return text.trim();
@@ -264,18 +291,24 @@ async function stock(provider: ProviderId, raw: string) {
   const options = shortlist(provider, ids);
   let model: string | null = null;
   let error: string | null = options.length ? null : "This key doesn't list any chat models.";
+  let hard = !options.length;
   for (const m of options.slice(0, 3)) {
     try {
-      await api.ask(key, m, "Reply with one word.", "Say: ready");
+      await within(40_000, api.ask(key, m, "Reply with one word.", "Say: ready"));
       model = m;
       error = null;
       break;
     } catch (e) {
       error = explain(e);
+      if (!transient(e)) hard = true;
     }
   }
-  await saveConnection({ provider, mode: "key", secret: await seal(key), hint: key.slice(-4), model: model ?? options[0] ?? null, models: options.slice(0, 40), meta: { ok: !!model, error }, updated_at: "" });
-  return { ok: !!model, model, error };
+  // A key that lists its models is a good key. If every test pour was only busy or slow, stock it anyway
+  // rather than making its owner wait: the bar falls back to the next model when one is swamped.
+  const fine = !!model || !hard;
+  if (fine) error = null;
+  await saveConnection({ provider, mode: "key", secret: await seal(key), hint: key.slice(-4), model: model ?? options[0] ?? null, models: options.slice(0, 40), meta: { ok: fine, error }, updated_at: "" });
+  return { ok: fine, model: model ?? options[0] ?? null, error };
 }
 
 async function testPour(provider: ProviderId) {
@@ -288,7 +321,8 @@ async function testPour(provider: ProviderId) {
     if (c && (c.mode === "key" || c.mode === "account")) await saveConnection({ ...c, meta: { ...c.meta, ok: true, error: null } });
     return { ok: true, text, model: p.model };
   } catch (e) {
-    if (c && (c.mode === "key" || c.mode === "account") && p.kind === "direct" && !p.well) await saveConnection({ ...c, meta: { ...c.meta, ok: false, error: explain(e) } });
+    // A swamped model doesn't make the key bad, so only a real refusal marks it as failing.
+    if (c && (c.mode === "key" || c.mode === "account") && p.kind === "direct" && !p.well && !transient(e)) await saveConnection({ ...c, meta: { ...c.meta, ok: false, error: explain(e) } });
     return { ok: false, error: explain(e), model: p.model };
   }
 }

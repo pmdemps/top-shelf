@@ -1,7 +1,7 @@
 import { guard } from "@/lib/http";
 import { backbar, barState } from "@/lib/pour";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 export async function POST(req: Request) {
   const b = await req.json();
