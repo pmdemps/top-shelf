@@ -546,8 +546,11 @@ function AppHookup({ p, seen, say }: { p: ProviderInfo; seen: string | null; say
   const copy = async (text: string, done: string) => say((await copyText(text)) ? done : "Couldn't copy that.");
   const how = APP_STEPS[p.id];
   const names = p.agents.join(" and ");
+  // The code that gets a caller past Vercel's login wall rides on the address, since most connector forms
+  // won't take it as a header.
+  const wall = h?.wall ? `?x-vercel-protection-bypass=${h.wall}` : "";
   // One address with the key inside it, for apps whose connector form takes nothing else.
-  const address = h?.token ? `${h.url}/${h.token}${h.wall ? `?x-vercel-protection-bypass=${h.wall}` : ""}` : "";
+  const address = h?.token ? `${h.url}/${h.token}${wall}` : "";
   const message = `Create a custom connector called Top Shelf. Its MCP server is at ${address} and it needs no sign-in. When I say "check the bar", call open_orders, then for each order call get_order, write the reply it asks for, and call pour.`;
   return (
     <div className="rounded-lg border border-line p-3 text-sm space-y-2">
@@ -563,27 +566,19 @@ function AppHookup({ p, seen, say }: { p: ProviderInfo; seen: string | null; say
         <>
           {how === "headers" && (
             <ol className="list-decimal pl-5 space-y-2">
-              <li>In {p.name}, open Customize, then Connectors, then Add custom connector.</li>
+              <li>In {p.name}, open Plugins (or Customize, then Connectors), choose Add, then Add custom connector.</li>
               <li>
-                Name it Top Shelf and paste this address.{" "}
-                <button className="btn btn-sm" disabled={!h} onClick={() => h && copy(h.url, "Address copied.")}>
+                Name it Top Shelf and paste this address.{wall ? " The code on the end gets it past Vercel's login wall, so treat it like a password." : ""}{" "}
+                <button className="btn btn-sm" disabled={!h} onClick={() => h && copy(`${h.url}${wall}`, "Address copied.")}>
                   Copy address
                 </button>
               </li>
               <li>
-                Choose &ldquo;No sign in&rdquo;, then add a request header named <b>Authorization</b> with this value.{" "}
+                Choose &ldquo;No sign-in&rdquo;. Add a request header, pick <b>authorization</b> from the list, and paste this as its value.{" "}
                 <button className="btn btn-sm" disabled={!h?.token} onClick={() => h?.token && copy(`Bearer ${h.token}`, "Value copied.")}>
                   Copy value
                 </button>
               </li>
-              {h?.wall && (
-                <li>
-                  Add a second header named <b>x-vercel-protection-bypass</b> with this value. It gets the {p.name} app past Vercel&apos;s login wall.{" "}
-                  <button className="btn btn-sm" onClick={() => copy(h.wall!, "Value copied.")}>
-                    Copy value
-                  </button>
-                </li>
-              )}
               <li>In any {p.name} chat, turn the connector on and say &ldquo;check the bar&rdquo;.</li>
             </ol>
           )}
