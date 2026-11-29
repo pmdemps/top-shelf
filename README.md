@@ -66,7 +66,10 @@ Health check for a live deployment: `GET /api/selftest?token=<HUB_API_TOKEN>`.
 Back Bar, ChatGPT, Yes, **Use my ChatGPT plan**. The hub uses OpenAI's open-source sign-in flow (https://developers.openai.com/siwc): you register the hub as your own agent, and Tequila and Rum then answer on your ChatGPT plan. Nothing is billed to an API key.
 
 - It turns on when the hub runs on your own computer, or when `SOURCE_URL` points at this code's public address. That mirrors OpenAI's rule: plan sign-in is for open-source and locally hosted apps.
-- OpenAI sends the browser back to `http://127.0.0.1`. Running locally, the hub picks that up by itself. On a hosted hub the browser stops on a page that won't load; copy that page's address and paste it into the Back Bar to finish.
+- OpenAI sends the browser back to `http://127.0.0.1`. Running locally, the hub picks that up by itself. On a hosted hub the browser stops on a page that won't load; copy that page's address and tap **Paste and finish** in the Back Bar. Do it within a minute: the code in that address runs out fast.
+- On a hosted hub your browser asks OpenAI for the sign-in itself, on the device that started it, and hands the hub the result. That follows OpenAI's order for remote hosts: complete the sign-in locally, then move the credentials over a secure channel.
+- Plan use needs ChatGPT Plus or Pro, and you have to choose it on ChatGPT's screen during sign-in.
+- If it fails, `GET /api/selftest?token=<HUB_API_TOKEN>&signin=1` shows a note of the last sign-in step. The note never holds a code or a token.
 - The sign-in is stored encrypted with `HUB_SECRET` and renewed automatically. Sign out in the Back Bar, or disconnect Top Shelf in ChatGPT's settings.
 - The plan route is strict: no stored responses, no output cap, streaming only. Usage counts against your ChatGPT plan; manage it at https://chatgpt.com/settings/usage.
 

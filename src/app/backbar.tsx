@@ -8,6 +8,21 @@ type Result = Record<string, unknown> | null;
 type Send = (body: Record<string, unknown>, keepError?: boolean) => Promise<Result>;
 type Auth = { url: string; manual: boolean };
 const USAGE_URL = "https://chatgpt.com/settings/usage";
+const SIGNING_IN = "ts.signin";
+// What's on the clipboard, or nothing if the browser won't say.
+const clipboard = async () => {
+  try {
+    return ((await navigator.clipboard?.readText?.()) ?? "").trim();
+  } catch {
+    return "";
+  }
+};
+const remember = (on: boolean) => {
+  try {
+    if (on) localStorage.setItem(SIGNING_IN, String(Date.now()));
+    else localStorage.removeItem(SIGNING_IN);
+  } catch {}
+};
 const CARD_URL = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%3Fmodal%3Dadd-credit-card";
 
 function status(p: ProviderInfo, s: BarState): [string, string] {
@@ -151,6 +166,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
   const [test, setTest] = useState("");
   const [auth, setAuth] = useState<Auth | null>(null);
   const [pasted, setPasted] = useState("");
+  const [finishing, setFinishing] = useState(false);
   // OpenAI offers plan sign-in to open-source and locally hosted apps.
   const canSignIn = p.id === "chatgpt" && (!!state.source || /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname));
   const [label, tone] = status(p, state);
@@ -191,18 +207,64 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
     setAuth(r as unknown as Auth);
     setPasted("");
     setStep("signin");
+    remember(true);
+  }
+  // Leaving to sign in can make the phone reload this page. Coming back within ten minutes reopens the same attempt.
+  useEffect(() => {
+    if (p.id !== "chatgpt" || !canSignIn || p.mode === "account" || p.mode === "key") return;
+    let at = 0;
+    try {
+      at = Number(localStorage.getItem(SIGNING_IN) ?? 0);
+    } catch {}
+    if (Date.now() - at > 10 * 60_000) return;
+    const t = setTimeout(() => {
+      if (!open) toggle();
+      void signIn(false, true);
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Hosted hub: this browser asks OpenAI for the sign-in itself, on the device that started it, then hands
+  // the hub the result. If it can't reach OpenAI at all, the hub makes the request instead.
+  async function viaBrowser(address: string): Promise<Result> {
+    const ask = await send({ action: "signin_prepare", url: address });
+    if (!ask) return null;
+    let res: Response;
+    try {
+      res = await fetch(String(ask.url), {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(ask.fields as Record<string, string>),
+        referrerPolicy: "no-referrer",
+        signal: "timeout" in AbortSignal ? AbortSignal.timeout(30_000) : undefined,
+      });
+    } catch {
+      return send({ action: "signin_finish", url: address });
+    }
+    const text = await res.text().catch(() => "");
+    let token: unknown = null;
+    try {
+      token = JSON.parse(text);
+    } catch {}
+    return res.ok && token ? send({ action: "signin_complete", token }) : send({ action: "signin_refused", status: res.status, body: text.slice(0, 600) });
   }
   async function finishSignIn(address = pasted) {
-    const r = await send({ action: "signin_finish", url: address });
-    // Each try works once. After a miss, line up a fresh one so Continue with ChatGPT is live again.
-    if (!r) return signIn(false, true);
-    setPasted("");
-    setAuth(null);
-    setStep(null);
-    if (r.welcome) welcome();
-    if (r.ok) {
-      say(`ChatGPT is pouring ${short(String(r.model))} on your plan.`);
-      next();
+    setFinishing(true);
+    try {
+      const r = auth?.manual ? await viaBrowser(address) : await send({ action: "signin_finish", url: address });
+      // Each try works once. After a miss, line up a fresh one so Continue with ChatGPT is live again.
+      if (!r) return void (await signIn(false, true));
+      remember(false);
+      setPasted("");
+      setAuth(null);
+      setStep(null);
+      if (r.welcome) welcome();
+      if (r.ok) {
+        say(`ChatGPT is pouring ${short(String(r.model))} on your plan.`);
+        next();
+      }
+    } finally {
+      setFinishing(false);
     }
   }
   async function signOut() {
@@ -281,7 +343,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                     Continue with ChatGPT
                   </a>
                 </li>
-                <li>Sign in, then allow Top Shelf to use your plan.</li>
+                <li>Sign in. When ChatGPT asks, choose to use your ChatGPT plan here. That needs Plus or Pro.</li>
                 {auth.manual ? (
                   <li>
                     Your browser then stops on a page that won&apos;t load. That&apos;s the finish line. Copy that page&apos;s address (it starts with http://127.0.0.1) and come
@@ -306,16 +368,16 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                   <div className="flex gap-2 items-center">
                     <button
                       className="btn btn-amber flex-1"
-                      disabled={busy}
+                      disabled={busy || finishing}
                       onClick={async () => {
                         // One tap: take the address off the clipboard and finish. Falls back to the box above.
-                        const clip = /(code|error)=/.test(pasted) ? pasted : await navigator.clipboard.readText().catch(() => "");
+                        const clip = /(code|error)=/.test(pasted) ? pasted : await clipboard();
                         setPasted(clip);
                         if (/(code|error)=/.test(clip)) void finishSignIn(clip);
                         else say("Copy the address of the page that wouldn't load first.");
                       }}
                     >
-                      {busy ? "Finishing" : "Paste and finish"}
+                      {busy || finishing ? "Finishing" : /(code|error)=/.test(pasted) ? "Finish sign-in" : "Paste and finish"}
                     </button>
                   </div>
                 </>
@@ -323,10 +385,18 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
               <p className="text-xs text-sage">
                 Your ChatGPT password never passes through this app, and the sign-in is stored encrypted.{" "}
                 <button className="underline" disabled={busy} onClick={() => signIn(true)}>
-                  Start over with a new registration
+                  Start over from scratch
                 </button>
               </p>
-              {back("yes")}
+              <button
+                className="text-sm underline text-sage"
+                onClick={() => {
+                  remember(false);
+                  setStep("yes");
+                }}
+              >
+                Back
+              </button>
             </>
           )}
           {view === "key" && (
@@ -358,7 +428,7 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
                   disabled={busy}
                   onClick={async () => {
                     // One tap: use what's typed, or take the key off the clipboard.
-                    const k = key.trim().length >= 12 ? key.trim() : (await navigator.clipboard.readText().catch(() => "")).trim();
+                    const k = key.trim().length >= 12 ? key.trim() : await clipboard();
                     if (k.length < 12 || /\s/.test(k)) return say("Copy the key first, then tap this.");
                     setKey(k);
                     void stock(k);

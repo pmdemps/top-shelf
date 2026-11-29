@@ -17,7 +17,9 @@ const DEAD_END = "http://127.0.0.1:8421/auth/callback";
 const TERMINAL = /invalid_grant|invalid_refresh_token|token_expired|refresh_token_expired|refresh_token_invalidated|refresh_token_reused/;
 
 type Cred = { client_id: string; access_token: string; refresh_token: string | null; id_token: string | null; expires_at: number; sub: string };
-type Pending = { state: string; nonce: string; verifier: string; redirect: string; client_id: string; from: string; at: number };
+// ready is filled in once the address the browser stopped on has been checked against the attempt.
+type Ready = { client_id: string; registering: boolean; scope: string | null };
+type Pending = { state: string; nonce: string; verifier: string; redirect: string; client_id: string; from: string; at: number; url?: string; ready?: Ready };
 type Saved = { client_id: string; sub: string; email: string | null };
 
 // "Local" means the hub is running on the owner's own computer, never a hosted deployment.
@@ -100,7 +102,10 @@ function planWords(code: string, status: number, raw: string) {
 export async function begin(origin: URL, fresh = false) {
   if (!signInOpen(origin.host))
     throw new Oops(403, "Sign in with ChatGPT turns on once this app's code is public, or when it runs on your own computer. That's OpenAI's rule for plan sign-in.");
-  const settings = await getSettings();
+  const { settings, p: open } = await attempt();
+  // An attempt that's still open is handed back as it is. The owner may have left this page to sign in and come
+  // back to a reloaded one, and the address they copied only fits the attempt it came from.
+  if (!fresh && open?.url && !open.ready && open.from === origin.origin && Date.now() - open.at < 10 * 60_000) return { url: open.url, manual: open.redirect === DEAD_END };
   const saved = fresh ? undefined : (settings.siwc_client as Saved | undefined);
   // OpenAI wants a stable, opaque host ID in the form urn:uuid:<uuidv4>. (Older saves lack the prefix.)
   const saved_host = settings.siwc_host as string | undefined;
@@ -116,7 +121,6 @@ export async function begin(origin: URL, fresh = false) {
     from: origin.origin,
     at: Date.now(),
   };
-  await setSetting("siwc_pending", await seal(JSON.stringify(p)));
   const q = new URLSearchParams({
     client_id: p.client_id,
     ext_agent_host_id: host,
@@ -132,7 +136,9 @@ export async function begin(origin: URL, fresh = false) {
   // A first sign-in registers the hub under a name the owner can change. Later ones reuse that registration.
   if (!saved) q.set("agent_name_hint", "Top Shelf");
   else if (saved.email) q.set("login_hint", saved.email);
-  return { url: `${AUTH()}/api/accounts/authorize?${q}`, manual: p.redirect === DEAD_END };
+  p.url = `${AUTH()}/api/accounts/authorize?${q}`;
+  await setSetting("siwc_pending", await seal(JSON.stringify(p)));
+  return { url: p.url, manual: p.redirect === DEAD_END };
 }
 
 // Accepts the whole address the browser stopped on, or just its query string.
@@ -142,16 +148,28 @@ function answer(input: string) {
   return new URLSearchParams(at >= 0 ? s.slice(at + 1).split("#")[0] : s.replace(/^[?#]/, ""));
 }
 
-export async function finish(input: string) {
+// The open sign-in attempt, if there is one and it's under half an hour old.
+async function attempt() {
   const settings = await getSettings();
   const sealed = settings.siwc_pending as string | undefined;
   const p = sealed ? (JSON.parse(await unseal(sealed)) as Pending) : null;
-  if (!p || Date.now() - p.at > 30 * 60_000) {
-    await note({ step: "no_attempt", had: !!p });
-    throw new Oops(400, "That sign-in attempt is used up. Tap Continue with ChatGPT again, then paste the new address.");
+  return { settings, p: p && Date.now() - p.at <= 30 * 60_000 ? p : null, had: !!p };
+}
+const since = (p: Pending) => Math.round((Date.now() - p.at) / 1000);
+const USED_UP = "That sign-in attempt is used up. Tap Continue with ChatGPT again, then paste the new address.";
+
+// Finishing, step 1: check the address the browser stopped on against the open attempt, and work out what to
+// ask OpenAI for. On a hosted hub the owner's browser then makes that request itself, so the sign-in is
+// completed on the device that started it and only the result is handed to the hub. That's the order OpenAI
+// gives for remote hosts: complete the sign-in locally, then move the credentials over a secure channel.
+export async function prepare(input: string) {
+  const { p, had } = await attempt();
+  if (!p) {
+    await note({ step: "no_attempt", had });
+    throw new Oops(400, USED_UP);
   }
   const q = answer(input);
-  const seconds = Math.round((Date.now() - p.at) / 1000);
+  const seconds = since(p);
   if (q.get("state") !== p.state) {
     await note({ step: "state_mismatch", seconds, has_code: q.has("code"), has_state: q.has("state") });
     throw new Oops(400, "That address is from an earlier try. Tap Continue with ChatGPT again, then paste the new address. It starts with http://127.0.0.1.");
@@ -167,33 +185,60 @@ export async function finish(input: string) {
   const registering = p.client_id === "dynamic_agent_client";
   if (registering ? !issued : !!issued && issued !== p.client_id) throw new Oops(400, "ChatGPT answered for a different app registration. Start the sign-in again.");
   const client_id = registering ? issued! : p.client_id;
-
-  await dropSetting("siwc_pending"); // a code only works once
   // OpenAI: keep the issued client ID even if the exchange fails, and reuse it on the next attempt.
   if (registering) await setSetting("siwc_client", { client_id, sub: "", email: null } satisfies Saved);
-  let tok: any;
+  const ready: Ready = { client_id, registering, scope: q.get("scope") };
+  await setSetting("siwc_pending", await seal(JSON.stringify({ ...p, ready } satisfies Pending)));
+  await note({ step: "address_checked", seconds, registering, offered: ready.scope ? ready.scope.slice(0, 200) : null });
+  return {
+    url: `${AUTH()}/api/accounts/oauth/token`,
+    fields: { grant_type: "authorization_code", client_id, code, code_verifier: p.verifier, redirect_uri: p.redirect, resource: RESOURCE },
+  };
+}
+
+// Finishing, step 2 when OpenAI says no: note what it said (nothing secret in it) and explain it.
+export async function refused(status: number, body: string, where: "browser" | "hub" = "browser"): Promise<never> {
+  const { p } = await attempt();
+  await dropSetting("siwc_pending"); // a code only works once
+  let j: any = null;
   try {
-    tok = await postForm(`${AUTH()}/api/accounts/oauth/token`, { grant_type: "authorization_code", client_id, code, code_verifier: p.verifier, redirect_uri: p.redirect, resource: RESOURCE });
-  } catch (e) {
-    const raw = (e as Error).message;
-    const x = e as { status?: number; body?: string; ray?: string | null };
-    await note({ step: "exchange_failed", seconds, registering, status: x.status ?? null, body: x.body ?? raw, ray: x.ray ?? null, code_chars: code.length, client: `${client_id.slice(0, 12)}…` });
-    throw new Oops(
-      400,
-      withRaw(
-        /invalid_grant/.test(raw)
-          ? "ChatGPT's sign-in code had already expired or been used. Tap Continue with ChatGPT again, and paste the new address back right away. The code only lasts a short time."
-          : "ChatGPT wouldn't finish that sign-in. Start it again.",
-        raw,
-      ),
-    );
+    j = JSON.parse(body);
+  } catch {}
+  const code = typeof j?.error === "string" ? j.error : (j?.error?.code ?? "");
+  const said = `${status} ${code} ${String(j?.error_description ?? j?.error?.message ?? j?.message ?? (code ? "" : body)).slice(0, 200)}`.trim();
+  const offered = p?.ready?.scope ?? null;
+  await note({ step: "exchange_failed", where, seconds: p ? since(p) : null, registering: p?.ready?.registering ?? null, status, body: body.slice(0, 400), offered: offered ? offered.slice(0, 200) : null });
+  const noPlan = offered !== null && !offered.split(/[\s+]+/).includes(PLAN_SCOPE);
+  throw new Oops(
+    400,
+    withRaw(
+      code !== "invalid_grant"
+        ? "ChatGPT wouldn't finish that sign-in. A fresh try is ready: tap Continue with ChatGPT."
+        : noPlan
+          ? "ChatGPT signed you in but didn't offer plan use, so it turned the last step down. Plan use needs ChatGPT Plus or Pro, with the plan option left on at ChatGPT's screen."
+          : "ChatGPT turned the sign-in code down. A fresh try is ready: tap Continue with ChatGPT and finish within a minute, because the code runs out fast. If it keeps happening, check the account is on Plus or Pro. Plan use needs one of those.",
+      said,
+    ),
+  );
+}
+
+// Finishing, step 2 when OpenAI says yes: check who signed in, seal the credentials, and try a real pour.
+export async function complete(tok: any, where: "browser" | "hub" = "browser") {
+  const { settings, p } = await attempt();
+  if (!p?.ready) {
+    await note({ step: "no_attempt", had: !!p, during: "complete" });
+    throw new Oops(400, USED_UP);
   }
+  await dropSetting("siwc_pending"); // a code only works once
+  const { client_id, registering } = p.ready;
+  const seconds = since(p);
+  if (!tok || typeof tok !== "object" || typeof tok.access_token !== "string") throw new Oops(400, "ChatGPT's sign-in reply didn't check out, so it was thrown away. Start again.");
   const who = await identity(tok.id_token, client_id, p.nonce);
   const saved = settings.siwc_client as Saved | undefined;
-  if (!registering && saved?.sub && saved.sub !== who.sub) throw new Oops(400, "That's a different ChatGPT account from the one this hub is registered to. Choose \"Use a different account\" to switch.");
-  if (!String(tok.scope ?? q.get("scope") ?? "").split(/[\s+]+/).includes(PLAN_SCOPE)) {
-    await note({ step: "no_plan_scope", seconds, scope: String(tok.scope ?? "").slice(0, 200) });
-    throw new Oops(400, "You're signed in, but plan use wasn't turned on for Top Shelf, so ChatGPT can't answer here. Start again and allow plan use, or pick BYOB or an API key.");
+  if (!registering && saved?.sub && saved.sub !== who.sub) throw new Oops(400, "That's a different ChatGPT account from the one this hub is registered to. Tap \"Start over from scratch\" to switch accounts.");
+  if (!String(tok.scope ?? p.ready.scope ?? "").split(/[\s+]+/).includes(PLAN_SCOPE)) {
+    await note({ step: "no_plan_scope", where, seconds, scope: String(tok.scope ?? "").slice(0, 200) });
+    throw new Oops(400, "You're signed in, but ChatGPT didn't turn on plan use for Top Shelf, so it can't answer here. Plan use needs ChatGPT Plus or Pro, with the plan option left on at ChatGPT's screen. Otherwise pick BYOB or an API key.");
   }
 
   const cred: Cred = {
@@ -229,10 +274,24 @@ export async function finish(input: string) {
     }
   }
   await saveConnection({ provider: "chatgpt", mode: "account", secret: null, hint: null, model: model ?? models[0] ?? null, models, meta: { ok: !!model, error, account: true, email: who.email }, updated_at: "" });
-  await note({ step: "signed_in", seconds, registering, pours: !!model, model, models: models.length, problem: error ? error.slice(0, 300) : null });
+  await note({ step: "signed_in", where, seconds, registering, pours: !!model, model, models: models.length, problem: error ? error.slice(0, 300) : null });
   const welcome = settings.siwc_welcomed !== true;
   if (welcome) await setSetting("siwc_welcomed", true);
   return { ok: !!model, model, email: who.email, error, welcome, from: p.from };
+}
+
+// Finishing in one go from the hub itself: for a hub on the owner's own computer, and the fallback when the
+// owner's browser can't reach OpenAI.
+export async function finish(input: string) {
+  const { url, fields } = await prepare(input);
+  let tok: any;
+  try {
+    tok = await postForm(url, fields);
+  } catch (e) {
+    const x = e as { status?: number; body?: string };
+    return refused(x.status ?? 0, x.body ?? (e as Error).message, "hub");
+  }
+  return complete(tok, "hub");
 }
 
 const ALGS: Record<string, { key: any; check: any }> = {

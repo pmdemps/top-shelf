@@ -4,7 +4,7 @@ import { generateText } from "ai";
 import { AGENTS, HOUSE_GATEWAY, PROVIDERS, WELL_GATEWAY, type Agent, type ProviderId } from "./agents";
 import { dropConnection, getSettings, listConnections, saveConnection, setSetting, storageMode, type Connection } from "./db";
 import { Oops } from "./http";
-import { begin, finish, planAsk, signOut, sourceUrl } from "./siwc";
+import { begin, complete, finish, planAsk, prepare, refused, signOut, sourceUrl } from "./siwc";
 import { seal, unseal } from "./vault";
 
 const MAX_OUT = Number(process.env.MAX_OUTPUT_TOKENS ?? 4096);
@@ -325,6 +325,13 @@ export async function backbar(b: Record<string, unknown>, origin: URL) {
       return begin(origin, !!b.fresh);
     case "signin_finish":
       return finish(String(b.url ?? ""));
+    // On a hosted hub the owner's browser makes the last request to OpenAI itself and reports back.
+    case "signin_prepare":
+      return prepare(String(b.url ?? ""));
+    case "signin_complete":
+      return complete(b.token);
+    case "signin_refused":
+      return refused(Number(b.status) || 0, String(b.body ?? "").slice(0, 2000));
     case "signout": {
       const out = await signOut();
       await dropConnection("chatgpt");
