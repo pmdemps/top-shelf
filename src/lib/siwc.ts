@@ -303,24 +303,40 @@ const discovery = () => getJson(`${AUTH()}/.well-known/openid-configuration`);
 
 // Checks OpenAI's signed statement of who signed in: signature, issuer, audience, expiry and nonce.
 async function identity(jwt: unknown, audience: string, nonce: string) {
-  const bad = new Oops(400, "ChatGPT's sign-in reply didn't check out, so it was thrown away. Start again.");
+  // Which check failed is noted for troubleshooting. The note names the checks, never the token.
+  const fail = async (why: Record<string, unknown>) => {
+    await note({ step: "identity_failed", ...why });
+    return new Oops(400, "ChatGPT's sign-in reply didn't check out, so it was thrown away. Start again.");
+  };
   const [h, body, sig] = String(jwt ?? "").split(".");
-  if (!sig) throw bad;
-  let head: any, claims: any, keys: any[];
+  if (!sig) throw await fail({ why: "no signed identity in the reply" });
+  let head: any, claims: any, keys: any[], issuer: string;
   try {
     head = JSON.parse(Buffer.from(h, "base64url").toString());
     claims = JSON.parse(Buffer.from(body, "base64url").toString());
-    keys = (await getJson((await discovery()).jwks_uri)).keys ?? [];
-  } catch {
-    throw bad;
+    const found = await discovery();
+    issuer = String(found.issuer ?? "");
+    keys = (await getJson(found.jwks_uri)).keys ?? [];
+  } catch (e) {
+    throw await fail({ why: "couldn't read the identity or fetch the signing keys", detail: String((e as Error).message).slice(0, 200) });
   }
   const alg = ALGS[head.alg];
   const jwk = keys.find((k) => k.kid === head.kid) ?? (keys.length === 1 ? keys[0] : null);
-  if (!alg || !jwk) throw bad;
-  const key = await crypto.subtle.importKey("jwk", { kty: jwk.kty, n: jwk.n, e: jwk.e, crv: jwk.crv, x: jwk.x, y: jwk.y }, alg.key, false, ["verify"]);
-  const signed = await crypto.subtle.verify(alg.check, key, Buffer.from(sig, "base64url"), new TextEncoder().encode(`${h}.${body}`));
-  const fits = claims.iss === AUTH() && [claims.aud].flat().includes(audience) && Number(claims.exp) * 1000 > Date.now() - 60_000 && claims.nonce === nonce && !!claims.sub;
-  if (!signed || !fits) throw bad;
+  if (!alg || !jwk) throw await fail({ why: "unknown signing key or method", alg: String(head.alg).slice(0, 20), key_found: !!jwk });
+  let signed = false;
+  try {
+    const key = await crypto.subtle.importKey("jwk", { kty: jwk.kty, n: jwk.n, e: jwk.e, crv: jwk.crv, x: jwk.x, y: jwk.y }, alg.key, false, ["verify"]);
+    signed = await crypto.subtle.verify(alg.check, key, Buffer.from(sig, "base64url"), new TextEncoder().encode(`${h}.${body}`));
+  } catch {}
+  const checks = {
+    signed,
+    issuer: claims.iss === issuer && issuer.replace(/\/$/, "") === AUTH(),
+    audience: [claims.aud].flat().includes(audience),
+    unexpired: Number(claims.exp) * 1000 > Date.now() - 60_000,
+    nonce: claims.nonce === nonce,
+    subject: !!claims.sub,
+  };
+  if (Object.values(checks).some((v) => !v)) throw await fail({ why: "a check failed", checks, alg: String(head.alg).slice(0, 20), iss: String(claims.iss ?? "").slice(0, 80) });
   return { sub: String(claims.sub), email: claims.email ? String(claims.email) : null };
 }
 
