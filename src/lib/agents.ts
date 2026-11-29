@@ -101,12 +101,14 @@ export const getAgent = (id: string) => AGENTS.find((a) => a.id === id);
 // What each AI company allows, and where to go for a key. Checked November 2026.
 export const PROVIDERS: Record<
   ProviderId,
-  { name: string; maker: string; app: string; keyUrl?: string; keyNote?: string; free?: boolean; block?: string; formUrl?: string }
+  // ask: an address that opens the AI's own app with a prompt already typed in, where the app has one.
+  { name: string; maker: string; app: string; ask?: string; keyUrl?: string; keyNote?: string; free?: boolean; block?: string; formUrl?: string }
 > = {
   chatgpt: {
     name: "ChatGPT",
     maker: "OpenAI",
     app: "https://chatgpt.com/",
+    ask: "https://chatgpt.com/?q=",
     keyUrl: "https://platform.openai.com/api-keys",
     keyNote: "Automatic. OpenAI bills as you go, separate from a ChatGPT plan.",
     block: "Sign in with ChatGPT turns on once this app's code is public, or when it runs on your own computer. OpenAI keeps plan sign-in to open-source and locally hosted apps.",
@@ -115,6 +117,7 @@ export const PROVIDERS: Record<
     name: "Claude",
     maker: "Anthropic",
     app: "https://claude.ai/new",
+    ask: "https://claude.ai/new?q=",
     keyUrl: "https://platform.claude.com/settings/keys",
     keyNote: "Automatic. Prepaid credits from Anthropic, separate from a Claude subscription.",
     block: "No sign-in here: Anthropic keeps a Claude plan to its own apps. The Claude app can reach in and pour for Rye and Gin instead, on your own account. See below.",
@@ -131,6 +134,7 @@ export const PROVIDERS: Record<
     name: "Grok",
     maker: "xAI",
     app: "https://grok.com/",
+    ask: "https://grok.com/?q=",
     keyUrl: "https://console.x.ai/",
     keyNote: "Automatic. xAI bills as you go, separate from SuperGrok or X Premium.",
     block: "No sign-in here. Grok's subscription sign-in runs through xAI's own Grok Build client, with no listed way for a new app to register. The Grok app can reach in and pour for Mezcal instead, if your Grok plan includes custom connectors. See below.",

@@ -4,7 +4,7 @@ import { lastAsk, plan } from "@/lib/round";
 import { Bartender, Bottle, Icon, TINT } from "./art";
 import { Md, api, copyText, readClip, pourLabel, short, type AgentInfo, type BarState, type Go, type Msg, type Thread } from "./ui";
 
-type Byob = { agent: string; app: string; appName: string; order: string };
+type Byob = { agent: string; app: string; appName: string; order: string; ask?: string | null };
 type Turn = { message?: Msg; byob?: Byob };
 type Props = { state: BarState; active: boolean; initial: string | null; remember: (id: string) => void; fresh: () => void; go: Go; say: (s: string) => void };
 
@@ -454,16 +454,16 @@ function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; vi
       <ol className="list-decimal pl-5 space-y-2 text-sm">
         <li>
           {/* One tap: the order goes on the clipboard and the AI's own app opens. */}
-          <a className="btn btn-amber btn-sm" href={b.app} target="_blank" rel="noopener noreferrer" onClick={() => void copy()}>
+          <a className="btn btn-amber btn-sm" href={b.ask ?? b.app} target="_blank" rel="noopener noreferrer" onClick={() => void copy()}>
             <Icon name="copy" className="w-4 h-4" />
-            {copied ? `Copied. Open ${b.appName} again` : `Copy the order and open ${b.appName}`}
+            {b.ask ? `Open ${b.appName} with the order typed in` : copied ? `Copied. Open ${b.appName} again` : `Copy the order and open ${b.appName}`}
           </a>{" "}
           <button className="underline text-xs opacity-75" onClick={() => void copy()}>
             Just copy
           </button>
           {show && <textarea readOnly className="field mt-2 h-28 text-xs" value={b.order} onFocus={(e) => e.target.select()} aria-label="The order" />}
         </li>
-        <li>Paste it in there and send.</li>
+        <li>{b.ask ? "Press send there. The order is on your clipboard too, in case it didn't fill in." : "Paste it in there and send."}</li>
         <li>Copy the answer, come back, and tap Paste and pour.</li>
       </ol>
       {viaApp && (

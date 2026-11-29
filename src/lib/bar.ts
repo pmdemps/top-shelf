@@ -88,8 +88,12 @@ async function turn(thread: string, agentId: string) {
   const p = resolve(agent, ctx);
   const prompt = `${transcript(seen)}\n\nReply now as ${agent.name}.`;
   if (p.kind === "byob") {
-    const { app, name } = PROVIDERS[agent.provider];
-    return { byob: { agent: agent.id, app, appName: name, order: await orderFor(agent, seen) } };
+    const { app, name, ask } = PROVIDERS[agent.provider];
+    const order = await orderFor(agent, seen);
+    // Where the app takes a prompt in its address, the order rides along so it opens already typed in.
+    // Long orders don't fit in an address, so those are carried by copy and paste as before.
+    const filled = ask ? `${ask}${encodeURIComponent(order)}` : "";
+    return { byob: { agent: agent.id, app, appName: name, order, ask: filled && filled.length <= 6000 ? filled : null } };
   }
   if (p.kind === "off" || p.kind === "locked") return { message: await reply(thread, agent.id, "Sat this one out. Not stocked.", { pour: "skip" }) };
   try {
