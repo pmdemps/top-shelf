@@ -26,14 +26,15 @@ export async function connectorToken(provider: string, settings?: Record<string,
 }
 export const resetConnector = async (provider: string) => setSetting(`connector_rev:${provider}`, Number((await getSettings())[`connector_rev:${provider}`] ?? 1) + 1);
 
-// Which app a key belongs to. The key arrives as a bearer header, or in the address for apps that only take an address.
-export async function whose(key: string | null | undefined): Promise<ProviderId | null> {
-  const given = (key ?? "").replace(/^Bearer\s+/i, "").trim();
-  if (!given) return null;
+// Which app a key belongs to. Apps put the key in different places, so every value the request carries
+// is a candidate; only one that matches an app's key counts.
+export async function whose(keys: string | null | undefined | (string | null | undefined)[]): Promise<ProviderId | null> {
+  const given = (Array.isArray(keys) ? keys : [keys]).map((k) => (k ?? "").replace(/^(Bearer|Token|ApiKey|Api-Key)\s+/i, "").trim()).filter((k) => k.startsWith("ts_"));
+  if (!given.length) return null;
   const settings = await getSettings();
   for (const p of APPS) {
     const token = await connectorToken(p, settings);
-    if (token && safeEqual(given, token)) return p;
+    if (token && given.some((k) => safeEqual(k, token))) return p;
   }
   return null;
 }

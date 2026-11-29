@@ -3,6 +3,6 @@
 import { notOffered, serve } from "@/lib/mcp-http";
 
 export const maxDuration = 60;
-export const POST = (req: Request) => serve(req, req.headers.get("authorization"));
+export const POST = (req: Request) => serve(req);
 export const GET = notOffered;
 export const DELETE = notOffered;

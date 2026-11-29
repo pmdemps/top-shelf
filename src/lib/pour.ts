@@ -392,12 +392,11 @@ export async function backbar(b: Record<string, unknown>, origin: URL) {
     case "muse":
       return { url: "/api/lastcall", token: process.env.HUB_API_TOKEN ?? null };
     // What the owner pastes into an AI's own app to add the hub as a custom connector.
-    // wall is the secret that lets a caller through Vercel's own login wall, when one has been made.
     case "connector":
     case "connector_reset": {
       if (!APPS.includes(provider)) throw new Oops(400, "That app can't add a connector of its own.");
       if (b.action === "connector_reset") await resetConnector(provider);
-      return { url: `${origin.origin}/api/mcp`, token: await connectorToken(provider), wall: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? null, hosted: !!process.env.VERCEL };
+      return { url: `${origin.origin}/api/mcp`, token: await connectorToken(provider) };
     }
     default:
       throw new Oops(400, "Unknown request.");

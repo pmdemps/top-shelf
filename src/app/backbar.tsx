@@ -530,8 +530,8 @@ function Card({ p, state, open, err, toggle, send, busy, next, say, welcome }: C
   );
 }
 
-// The Muse app can't be called, but it can call the hub: this is what it needs.
-type Hookup = { url: string; token: string | null; wall: string | null; hosted: boolean };
+// An AI app can't be called, but it can call the hub: this is what it needs.
+type Hookup = { url: string; token: string | null };
 // Which AI apps can add a connector of their own, and how each one takes it:
 // headers = an address plus request headers, address = one address with the key inside it, ask = you ask the AI in a chat.
 const APP_STEPS: Record<string, "headers" | "address" | "ask"> = { claude: "headers", grok: "address", muse: "ask" };
@@ -546,12 +546,17 @@ function AppHookup({ p, seen, say }: { p: ProviderInfo; seen: string | null; say
   const copy = async (text: string, done: string) => say((await copyText(text)) ? done : "Couldn't copy that.");
   const how = APP_STEPS[p.id];
   const names = p.agents.join(" and ");
-  // The code that gets a caller past Vercel's login wall rides on the address, since most connector forms
-  // won't take it as a header.
-  const wall = h?.wall ? `?x-vercel-protection-bypass=${h.wall}` : "";
   // One address with the key inside it, for apps whose connector form takes nothing else.
-  const address = h?.token ? `${h.url}/${h.token}${wall}` : "";
-  const message = `Create a custom connector called Top Shelf. Its MCP server is at ${address} and it needs no sign-in. When I say "check the bar", call open_orders, then for each order call get_order, write the reply it asks for, and call pour.`;
+  const address = h?.token ? `${h.url}/${h.token}` : "";
+  // The key stays out of the chat: Muse asks for it in a box of its own once the connector exists.
+  const message = h
+    ? `Create a custom connector called Top Shelf. Its MCP server is at ${h.url} and it takes an API key, sent as a bearer token. Ask me for the key. When I say "check the bar", call open_orders, then for each order call get_order, write the reply it asks for, and call pour.`
+    : "";
+  const keyButton = (
+    <button className="btn btn-sm" disabled={!h?.token} onClick={() => h?.token && copy(h.token, "Key copied.")}>
+      Copy key
+    </button>
+  );
   return (
     <div className="rounded-lg border border-line p-3 text-sm space-y-2">
       <p className="font-semibold">Pour from the {p.name} app</p>
@@ -568,8 +573,8 @@ function AppHookup({ p, seen, say }: { p: ProviderInfo; seen: string | null; say
             <ol className="list-decimal pl-5 space-y-2">
               <li>In {p.name}, open Plugins (or Customize, then Connectors), choose Add, then Add custom connector.</li>
               <li>
-                Name it Top Shelf and paste this address.{wall ? " The code on the end gets it past Vercel's login wall, so treat it like a password." : ""}{" "}
-                <button className="btn btn-sm" disabled={!h} onClick={() => h && copy(`${h.url}${wall}`, "Address copied.")}>
+                Name it Top Shelf and paste this address.{" "}
+                <button className="btn btn-sm" disabled={!h} onClick={() => h && copy(h.url, "Address copied.")}>
                   Copy address
                 </button>
               </li>
@@ -591,6 +596,7 @@ function AppHookup({ p, seen, say }: { p: ProviderInfo; seen: string | null; say
                   Copy address
                 </button>
               </li>
+              <li>If {p.name} asks for an API key as well, paste this. {keyButton}</li>
               <li>In a {p.name} chat, say &ldquo;check the bar&rdquo;.</li>
             </ol>
           )}
@@ -598,19 +604,16 @@ function AppHookup({ p, seen, say }: { p: ProviderInfo; seen: string | null; say
             <ol className="list-decimal pl-5 space-y-2">
               <li>Open {p.name} and start a chat.</li>
               <li>
-                Send it this message. It tells {p.name} where the hub is and carries the key, so treat it like a password.{" "}
-                <button className="btn btn-sm" disabled={!address} onClick={() => copy(message, "Message copied.")}>
+                Send it this message. It tells {p.name} where the hub is.{" "}
+                <button className="btn btn-sm" disabled={!message} onClick={() => copy(message, "Message copied.")}>
                   Copy the message
                 </button>
               </li>
+              <li>
+                When {p.name} asks for an API key, paste this and choose Add. If a Connect button shows up after that, choose it too. Treat the key like a password. {keyButton}
+              </li>
               <li>From then on, say &ldquo;check the bar&rdquo; there.</li>
             </ol>
-          )}
-          {h?.hosted && !h.wall && (
-            <p className="text-xs text-sage">
-              If this hub sits behind Vercel&apos;s login wall, the {p.name} app needs a way through: in Vercel, open the project&apos;s Deployment Protection settings, add a Protection Bypass for Automation
-              secret, and redeploy. It then shows up here.
-            </p>
           )}
           <button
             className="text-xs underline text-sage"
@@ -646,7 +649,7 @@ function Brief({ seen, say }: { seen: string | null; say: (s: string) => void })
         </button>
       </div>
       <p className="text-xs text-sage">
-        Last pulled: {seen ? ago(seen) : "never"}. Muse can&apos;t get past Vercel&apos;s sign-in wall until Vercel Authentication is turned off for this project.
+        Last pulled: {seen ? ago(seen) : "never"}.
       </p>
     </div>
   );

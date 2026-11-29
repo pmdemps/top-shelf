@@ -80,16 +80,17 @@ The hub serves a small MCP endpoint at `/api/mcp`. Add it to an AI's own app as 
 
 - Back Bar, then the AI's card, **Pour from the ... app** shows what to paste. Each app has its own key and can pour for its own agents only: Claude for Rye and Gin, Muse for Moonshine, Grok for Mezcal.
 - **Claude**: Customize, Connectors, Add custom connector, "No sign in", then a request header `Authorization: Bearer <key>`.
-- **Muse**: ask Muse in a chat to create a custom connector, and give it the message the panel copies for you.
+- **Muse**: send Muse the message the panel copies. It sets up the connector and asks for an API key; paste the key from **Copy key**. The key never goes into the chat.
 - **Grok**: Connectors, New Connector, Custom, and paste the address the panel copies. That address has the key inside it (`/api/mcp/<key>`), so treat it like a password. Custom connectors depend on your Grok plan.
 - Then say "check the bar" in that app. A bar left open on the thread picks the answers up by itself.
+- The endpoint takes the key from a bearer header, any other header, Basic auth, the address, or a query parameter, whichever the app uses. A refused caller is logged with header names only, never values.
 - Keys are derived from `HUB_SECRET`. "Make a new key" in the panel retires the old one.
-- Behind Vercel's login wall an app needs a way through: add a Protection Bypass for Automation secret in the project's Deployment Protection settings and redeploy. The panels then include it. The wall stays up for everyone else.
+- The apps reach the hub's production address directly. If you ever switch on Vercel protection for production, they can't.
 - ChatGPT's free and Go plans can't add a custom server, and Gemini's app has no such feature, so those two have no panel.
 
 ## Hook up Moonshine (Muse)
 
-Back Bar, Muse, then copy the address and the token into a Muse custom API connector (bearer header). Ask Muse to pull it every evening. Vercel's deployment protection has to be off, or Muse can't reach it.
+Back Bar, Muse, then copy the address and the token into a Muse custom API connector (bearer header). Ask Muse to pull it every evening.
 
 ## House rules
 
