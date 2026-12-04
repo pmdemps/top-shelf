@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bottle, CellarScene, Icon } from "./art";
-import { Md, ago, api, type AgentInfo, type BarState, type Go, type Thread } from "./ui";
+import { Md, ago, api, type AgentInfo, type BarState, type Go, type Seed, type Stop, type Task, type Thread } from "./ui";
 
 // --- The Empties: every conversation you've finished ------------------------
 
@@ -133,26 +133,58 @@ export function Empties({ current, open, gone }: { current: string | null; open:
 
 // --- The Tab: what every agent has open, written up as a bar check ----------
 
-type Task = { id: string; agent_id: string; title: string; status: string; note: string | null };
 const pourLine = (a: AgentInfo) =>
   a.pour.kind === "byob" ? "BYOB" : a.pour.well ? "well pour" : a.pour.kind === "direct" ? "top shelf" : a.pour.kind === "gateway" ? "house account" : "not stocked";
+const BY_HAND = ["queued", "working", "done", "blocked"];
+// Not a status of its own: a job needs you while its agent has a question open on it.
+const NEEDS = "needs you";
 
-export function TabRoom({ state, go }: { state: BarState; go: Go }) {
+export function TabRoom({ state, go, prove }: { state: BarState; go: Go; prove: (job: Seed) => void }) {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [stops, setStops] = useState<Stop[]>([]);
   const [adding, setAdding] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [means, setMeans] = useState(""); // the open job's "done means" list, one item per line, as it's being edited
   const [err, setErr] = useState("");
 
-  const load = useCallback(() => api<{ tasks: Task[] }>("/api/tab").then((r) => setTasks(r.tasks), (e) => setErr((e as Error).message)), []);
+  const load = useCallback(
+    () =>
+      api<{ tasks: Task[]; stops: Stop[] }>("/api/tab").then(
+        (r) => {
+          setTasks(r.tasks);
+          setStops(r.stops ?? []);
+        },
+        (e) => setErr((e as Error).message),
+      ),
+    [],
+  );
   useEffect(() => {
     void load();
   }, [load]);
-  const save = (body: Partial<Task>) => api("/api/tab", body).then(load, (e) => setErr((e as Error).message));
+  // A change sends only what changed; the hub keeps the rest of the job as it was.
+  const save = (body: Partial<Task>) => {
+    setErr("");
+    return api("/api/tab", body).then(load, (e) => setErr((e as Error).message));
+  };
+  const name = (id: string) => state.agents.find((a) => a.id === id)?.name ?? id;
+  const waitsOn = (t: Task) => t.blocked_by.flatMap((id) => tasks.filter((x) => x.id === id && x.status !== "done"));
+  // True when job `from` waits on job `target`, directly or down the line. Such a job can't be made a blocker of `target`.
+  const leadsTo = (from: string, target: string, seen = new Set<string>()): boolean => {
+    if (from === target) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (tasks.find((x) => x.id === from)?.blocked_by ?? []).some((x) => leadsTo(x, target, seen));
+  };
+  const toggle = (t: Task) => {
+    setOpenId(openId === t.id ? null : t.id);
+    setMeans(t.acceptance.join("\n"));
+  };
 
   return (
     <main className="room room-tab pad">
       <h1 className="h-sign text-4xl">The Tab</h1>
-      <p className="text-sm mt-1 text-[#dccbab]">What every agent has open. Add a line, then mark it as it moves.</p>
+      <p className="text-sm mt-1 text-[#dccbab]">What every agent has open. Tap a line to say what done means, what it waits on, or to prove it.</p>
       {err && <p className="text-bad text-sm mt-2">{err}</p>}
       <div className="grid gap-5 mt-4 sm:grid-cols-2">
         {state.agents.map((a) => {
@@ -172,25 +204,115 @@ export function TabRoom({ state, go }: { state: BarState; go: Go }) {
                 </div>
                 <div className="border-t border-dashed border-current opacity-40 my-2.5" />
                 {!mine.length && <p className="opacity-60">Nothing open.</p>}
-                {mine.map((t) => (
-                  <div key={t.id} className="flex items-baseline py-0.5">
-                    <span className={`min-w-0 [overflow-wrap:anywhere] ${t.status === "done" ? "line-through opacity-60" : ""}`}>{t.title}</span>
-                    <span className="dots" />
-                    <select
-                      className="bg-transparent font-bold uppercase text-[13px]"
-                      aria-label={`Status of ${t.title}`}
-                      value={t.status}
-                      onChange={(e) => save({ ...t, status: e.target.value })}
-                    >
-                      {["queued", "working", "done", "blocked"].map((s) => (
-                        <option key={s}>{s}</option>
-                      ))}
-                    </select>
-                    <button className="pl-2 text-lg leading-none" aria-label={`Remove ${t.title}`} onClick={() => api(`/api/tab?id=${t.id}`, undefined, "DELETE").then(load)}>
-                      ×
-                    </button>
-                  </div>
-                ))}
+                {mine.map((t) => {
+                  const waits = waitsOn(t);
+                  const asked = stops.filter((s) => s.task === t.id).reverse();
+                  const needsYou = asked.some((s) => !s.answered_at);
+                  const others = tasks.filter((x) => x.id !== t.id && (x.status !== "done" || t.blocked_by.includes(x.id)) && !leadsTo(x.id, t.id));
+                  return (
+                    <div key={t.id} className="py-0.5">
+                      <div className="flex items-baseline">
+                        <button
+                          className={`min-w-0 text-left [overflow-wrap:anywhere] ${t.status === "done" ? "line-through opacity-60" : ""}`}
+                          aria-expanded={openId === t.id}
+                          onClick={() => toggle(t)}
+                        >
+                          {t.title}
+                        </button>
+                        <span className="dots" />
+                        <select
+                          className="bg-transparent font-bold uppercase text-[13px]"
+                          aria-label={`Status of ${t.title}`}
+                          value={needsYou ? NEEDS : t.status}
+                          onChange={(e) => e.target.value !== NEEDS && save({ id: t.id, status: e.target.value })}
+                        >
+                          {(needsYou ? [NEEDS, ...BY_HAND.filter((s) => s !== "blocked")] : BY_HAND).map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                        <button className="pl-2 text-lg leading-none" aria-label={`Remove ${t.title}`} onClick={() => api(`/api/tab?id=${t.id}`, undefined, "DELETE").then(load)}>
+                          ×
+                        </button>
+                      </div>
+                      {(needsYou || waits.length > 0 || t.acceptance.length > 0) && openId !== t.id && (
+                        <div className="text-[11.5px] opacity-75 flex flex-wrap gap-x-3">
+                          {needsYou && (
+                            <button className="underline font-bold" onClick={() => go("round")}>
+                              waiting on your answer
+                            </button>
+                          )}
+                          {waits.length > 0 && <span>waits on: {waits.map((x) => x.title).join(", ")}</span>}
+                          {t.acceptance.length > 0 && <span>done means {t.acceptance.length}</span>}
+                        </div>
+                      )}
+                      {openId === t.id && (
+                        <div className="jobcard">
+                          {needsYou && (
+                            <button className="btn btn-amber btn-sm w-full" onClick={() => go("round")}>
+                              {a.name} is waiting on your answer
+                            </button>
+                          )}
+                          <label className="block">
+                            <b>Done means</b> <span className="opacity-60">one item per line</span>
+                            <textarea className="field mt-1" rows={3} value={means} onChange={(e) => setMeans(e.target.value)} placeholder={"Rejects a wrong password\nHas a test for the lockout"} />
+                          </label>
+                          {others.length > 0 && (
+                            <fieldset>
+                              <legend>
+                                <b>Waits on</b> <span className="opacity-60">can&apos;t start until these are done</span>
+                              </legend>
+                              {others.map((x) => (
+                                <label key={x.id} className="flex items-baseline gap-2 py-0.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={t.blocked_by.includes(x.id)}
+                                    onChange={(e) => save({ id: t.id, blocked_by: e.target.checked ? [...t.blocked_by, x.id] : t.blocked_by.filter((b) => b !== x.id) })}
+                                  />
+                                  <span className={`[overflow-wrap:anywhere] ${x.status === "done" ? "line-through opacity-60" : ""}`}>
+                                    {x.title} <span className="opacity-60">({name(x.agent_id)})</span>
+                                  </span>
+                                </label>
+                              ))}
+                            </fieldset>
+                          )}
+                          {asked.length > 0 && (
+                            <div>
+                              <b>Asked and answered</b>
+                              {asked.map((s) => (
+                                <p key={s.id} className="mt-1 [overflow-wrap:anywhere]">
+                                  Q: {s.need}
+                                  <br />
+                                  <span className="opacity-75">{s.answered_at ? `A: ${s.answer} (${ago(s.answered_at)})` : "Not answered yet."}</span>
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                          {t.note && (
+                            <div>
+                              <b>Notes</b>
+                              <p className="whitespace-pre-wrap [overflow-wrap:anywhere] mt-1 max-h-56 overflow-y-auto">{t.note}</p>
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            <button className="btn btn-sm" onClick={() => save({ id: t.id, acceptance: means.split("\n").map((l) => l.trim()).filter(Boolean) })}>
+                              Save
+                            </button>
+                            {t.status !== "done" && (
+                              <button
+                                className="btn btn-amber btn-sm"
+                                onClick={() => prove({ job: t.id, title: t.title, acceptance: means.trim(), text: [t.title, t.note].filter(Boolean).join("\n\n").slice(0, 6000) })}
+                              >
+                                Prove it at the Bar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
                 {adding === a.id ? (
                   <form
                     className="flex gap-2 mt-2.5"

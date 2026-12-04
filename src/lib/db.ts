@@ -1,10 +1,36 @@
 // Storage. Supabase when SUPABASE_URL and a key are set; otherwise in memory (wiped on restart).
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Meta, Msg } from "./round";
+import type { Finding, Meta, Msg, Verdict, Weighed } from "./round";
 
 export type Message = Msg & { thread: string };
 export type Thread = { id: string; title: string; preview: string | null; agents: string[]; pinned: boolean; created_at: string; updated_at: string };
-export type Task = { id: string; agent_id: string; title: string; status: "queued" | "working" | "done" | "blocked"; note: string | null; updated_at: string };
+export type Status = "queued" | "working" | "done" | "blocked";
+export const STATUSES: Status[] = ["queued", "working", "done", "blocked"];
+// acceptance: what "done" means for this job. blocked_by: the jobs that have to finish before this one starts.
+// A job "needs you" while it has an open stop; that is read off the stop, so the two can never disagree.
+export type Task = { id: string; agent_id: string; title: string; status: Status; note: string | null; acceptance: string[]; blocked_by: string[]; updated_at: string };
+// A stop: an agent hit a decision that belongs to the owner, and asked instead of guessing. Answered ones are kept as the log.
+export type StopDetail = { type: "question" | "failed"; round?: number; result?: string; reviews?: Weighed[] };
+export type Stop = {
+  id: string;
+  kind: "job" | "proof";
+  task: string | null; // the job on the Tab it belongs to, if any
+  thread: string | null; // the conversation it belongs to, if any
+  agent: string;
+  title: string;
+  happened: string;
+  need: string;
+  options: string[];
+  recommend: string | null;
+  why: string | null;
+  detail: StopDetail | null;
+  answer: string | null;
+  took_recommended: boolean | null;
+  asked_at: string;
+  answered_at: string | null;
+};
+// One blind review from a proof round, kept for the scorecard.
+export type ReviewRow = { id: string; thread: string; message: string | null; round: number; agent: string; via: string | null; model: string | null; verdict: Verdict; findings: Finding[]; created_at: string };
 export type Note = { id: string; title: string; body: string; created_at: string };
 export type Connection = {
   provider: string;
@@ -17,10 +43,11 @@ export type Connection = {
   updated_at: string;
 };
 
-type Table = "messages" | "threads" | "tasks" | "cellar" | "connections" | "settings";
+type Table = "messages" | "threads" | "tasks" | "cellar" | "connections" | "settings" | "stops" | "reviews";
 type Rec = Record<string, unknown>;
-type Q = { eq?: Rec; gte?: [string, string]; like?: [string, string]; among?: [string, string[]]; order?: [string, boolean][]; limit?: number };
-const KEY: Record<Table, string> = { messages: "id", threads: "id", tasks: "id", cellar: "id", connections: "provider", settings: "key" };
+// none: a column that has to be empty (null).
+type Q = { eq?: Rec; gte?: [string, string]; like?: [string, string]; among?: [string, string[]]; none?: string; order?: [string, boolean][]; limit?: number };
+const KEY: Record<Table, string> = { messages: "id", threads: "id", tasks: "id", cellar: "id", connections: "provider", settings: "key", stops: "id", reviews: "id" };
 
 let supa: SupabaseClient | null = null;
 function client() {
@@ -34,8 +61,9 @@ function client() {
   return supa;
 }
 
-const g = globalThis as unknown as { __shelf?: Record<Table, Rec[]> };
-const mem = (g.__shelf ??= { messages: [], threads: [], tasks: [], cellar: [], connections: [], settings: [] });
+const g = globalThis as unknown as { __shelf?: Partial<Record<Table, Rec[]>> };
+const mem = (g.__shelf ??= {}) as Record<Table, Rec[]>;
+for (const t of Object.keys(KEY) as Table[]) mem[t] ??= [];
 const hit = (r: Rec, eq: Rec) => Object.entries(eq).every(([k, v]) => r[k] === v);
 
 export const now = () => new Date().toISOString();
@@ -51,6 +79,7 @@ async function find<T>(table: Table, q: Q = {}): Promise<T[]> {
     if (q.gte) s = s.gte(...q.gte);
     if (q.like) s = s.ilike(q.like[0], `%${q.like[1]}%`);
     if (q.among) s = s.in(...q.among);
+    if (q.none) s = s.is(q.none, null);
     for (const [col, asc] of q.order ?? []) s = s.order(col, { ascending: asc });
     if (q.limit) s = s.limit(q.limit);
     const { data, error } = await s;
@@ -62,7 +91,8 @@ async function find<T>(table: Table, q: Q = {}): Promise<T[]> {
       hit(r, q.eq ?? {}) &&
       (!q.gte || String(r[q.gte[0]]) >= q.gte[1]) &&
       (!q.like || String(r[q.like[0]] ?? "").toLowerCase().includes(q.like[1].toLowerCase())) &&
-      (!q.among || q.among[1].includes(String(r[q.among[0]]))),
+      (!q.among || q.among[1].includes(String(r[q.among[0]]))) &&
+      (!q.none || r[q.none] == null),
   );
   rows.sort((a, b) => {
     for (const [col, asc] of q.order ?? []) {
@@ -106,6 +136,7 @@ export const getMessages = async (thread: string, limit = 200) =>
   (await find<Message>("messages", { eq: { thread }, order: [["created_at", false]], limit })).reverse();
 export const messagesSince = (iso: string) => find<Message>("messages", { gte: ["created_at", iso], order: [["created_at", true]], limit: 400 });
 export const dropMessage = (id: string) => drop("messages", { id });
+export const saveMessage = (m: Message) => put("messages", m);
 
 // Conversations ("bottles"; finished ones show under Empties)
 const recent: [string, boolean][] = [["pinned", false], ["updated_at", false]];
@@ -123,13 +154,42 @@ export async function listThreads(q?: string): Promise<Thread[]> {
 export async function dropThread(id: string) {
   await drop("messages", { thread: id });
   await drop("threads", { id });
+  // A question nobody answered goes with its conversation. Answered ones stay in the log.
+  for (const s of await find<Stop>("stops", { eq: { thread: id }, none: "answered_at" })) await dropStop(s.id);
 }
 
 // The Tab
-export const listTasks = () => find<Task>("tasks", { order: [["updated_at", false]] });
+const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+const tidy = (t: Task): Task => ({ ...t, acceptance: list(t.acceptance), blocked_by: list(t.blocked_by) });
+export const listTasks = async () => (await find<Task>("tasks", { order: [["updated_at", false]] })).map(tidy);
+export const getTask = async (id: string) => (await find<Task>("tasks", { eq: { id }, limit: 1 })).map(tidy)[0] ?? null;
 export const saveTask = (t: Partial<Task> & { agent_id: string; title: string }) =>
-  put<Task>("tasks", { id: t.id ?? uid(), agent_id: t.agent_id, title: t.title, status: t.status ?? "queued", note: t.note ?? null, updated_at: now() });
-export const dropTask = (id: string) => drop("tasks", { id });
+  put<Task>("tasks", {
+    id: t.id ?? uid(),
+    agent_id: t.agent_id,
+    title: t.title,
+    status: t.status ?? "queued",
+    note: t.note ?? null,
+    acceptance: list(t.acceptance),
+    blocked_by: list(t.blocked_by),
+    updated_at: now(),
+  });
+export async function dropTask(id: string) {
+  await drop("tasks", { id });
+  for (const s of await find<Stop>("stops", { eq: { task: id }, none: "answered_at" })) await dropStop(s.id);
+}
+
+// Stops: open ones wait on the owner, answered ones are the log.
+export const listStops = (open?: boolean) => find<Stop>("stops", { ...(open ? { none: "answered_at" } : {}), order: [["asked_at", false]], limit: 300 });
+export const getStop = async (id: string) => (await find<Stop>("stops", { eq: { id }, limit: 1 }))[0] ?? null;
+export const saveStop = (s: Stop) => put("stops", s);
+export const dropStop = (id: string) => drop("stops", { id });
+
+// Reviews from proof rounds
+export const listReviews = () => find<ReviewRow>("reviews", { order: [["created_at", false]], limit: 500 });
+export const getReview = async (id: string) => (await find<ReviewRow>("reviews", { eq: { id }, limit: 1 }))[0] ?? null;
+export const saveReview = (r: ReviewRow) => put("reviews", r);
+export const dropReview = (id: string) => drop("reviews", { id });
 
 // The Cellar
 export const listNotes = () => find<Note>("cellar", { order: [["created_at", false]] });

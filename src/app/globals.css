@@ -159,6 +159,35 @@ select {
 .tap-handle b.two {
   font-size: 14.5px;
 }
+/* Seven taps on a narrow phone: the lettering gives a little so the longest name still fits its handle. */
+@media (max-width: 440px) {
+  .tap-handle b {
+    font-size: clamp(13.5px, 4.1vw, 17px);
+    letter-spacing: 0.03em;
+  }
+  .tap-handle b.two {
+    font-size: clamp(12.5px, 3.6vw, 14.5px);
+  }
+}
+/* How much is waiting on you, pinned to the Your Round tap. */
+.tap-count {
+  position: absolute;
+  top: -3px;
+  right: 50%;
+  margin-right: -31px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--neon);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 19px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  z-index: 1;
+}
 .tap[aria-current="page"] .tap-handle {
   transform: rotate(-9deg);
   filter: none;
@@ -214,6 +243,9 @@ select {
   background:
     repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.14) 0 2px, transparent 2px 17px),
     linear-gradient(#3f2717, #26160c);
+}
+.room-round {
+  background: radial-gradient(ellipse 90% 40% at 50% 0, rgba(227, 154, 45, 0.14), transparent), var(--ink);
 }
 .room-lastcall {
   background: radial-gradient(ellipse 90% 50% at 50% 0, rgba(255, 90, 79, 0.16), transparent), #090e11;
@@ -338,6 +370,110 @@ select {
 .pill.bad {
   border-color: #a8483a;
   color: var(--bad);
+}
+
+/* Proof: one reviewer's verdict, and what they found */
+.verdict {
+  border: 1px solid #c9bb99;
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 9px 11px;
+  background: #fbf5e6;
+  min-width: 0;
+}
+.verdict[data-verdict="pass"] {
+  border-left-color: #2f7d4f;
+}
+.verdict[data-verdict="fail"] {
+  border-left-color: #a8483a;
+}
+.verdict[data-verdict="none"] {
+  border-left-color: #a86a12;
+}
+.sev {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 3px;
+  vertical-align: 1px;
+  color: #fff;
+  background: #6b6457;
+}
+.sev-high {
+  background: #9a2f22;
+}
+.sev-medium {
+  background: #a86a12;
+}
+.mark {
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #b9aa87;
+  color: #5c4d33;
+}
+.mark[aria-pressed="true"] {
+  background: #2a1d12;
+  border-color: #2a1d12;
+  color: var(--paper);
+}
+/* Verdict pills sit on paper here, so they take the darker inks. */
+.paper .pill {
+  color: #5c4d33;
+  border-color: #b9aa87;
+}
+.paper .pill.good {
+  color: #1f5c39;
+  border-color: #2f7d4f;
+}
+.paper .pill.warn {
+  color: #7a4a10;
+  border-color: #a86a12;
+}
+.paper .pill.bad {
+  color: #8a2417;
+  border-color: #a8483a;
+}
+.proofbox {
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+/* A job opened up on the Tab */
+.jobcard {
+  margin: 6px 0 10px;
+  padding: 10px;
+  border: 1px dashed #b9aa87;
+  border-radius: 6px;
+  background: #fbf5e6;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  display: grid;
+  gap: 10px;
+}
+.jobcard input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #7a4a10;
+  flex-shrink: 0;
+}
+.score {
+  border-collapse: collapse;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.score th,
+.score td {
+  border: 1px solid var(--line);
+  padding: 5px 9px;
+  text-align: left;
+}
+.score th {
+  color: var(--sage);
+  font-weight: 600;
 }
 
 /* The Bar */

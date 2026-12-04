@@ -7,6 +7,7 @@ import { dropConnection, getSettings, listConnections, saveConnection, setSettin
 import { Oops } from "./http";
 import { begin, complete, finish, planAsk, prepare, refused, signOut, sourceUrl } from "./siwc";
 import { APPS, connectorToken, resetConnector } from "./mcp";
+import { needsCount } from "./needs";
 import { seal, unseal } from "./vault";
 
 const MAX_OUT = Number(process.env.MAX_OUTPUT_TOKENS ?? 4096);
@@ -282,6 +283,8 @@ export async function barState() {
     onboarded: ctx.settings.onboarded === true,
     museSeen: (ctx.settings.muse_seen as string) ?? null,
     connectorSeen: Object.fromEntries(APPS.map((p) => [p, (ctx.settings[`connector_seen:${p}`] as string) ?? null])),
+    // How much is waiting on the owner. A hub whose database predates Your Round still has to open, so a miss counts as none.
+    needs: await needsCount().catch(() => 0),
   };
 }
 
