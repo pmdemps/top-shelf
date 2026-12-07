@@ -341,6 +341,10 @@ export function Bar({ state, active, initial, seed, kick, remember, fresh, go, s
             key={`${byob.agent}:${msgs.slice(lastAsk(msgs) + 1).filter((m) => m.author === byob.agent).length}`}
             b={byob}
             name={name(byob.agent)}
+            barback={(() => {
+              const prov = state.agents.find((a) => a.id === byob.agent)?.provider ?? "";
+              return !!state.barback?.online && !!state.barback.on?.[prov];
+            })()}
             viaApp={(() => {
               const prov = state.agents.find((a) => a.id === byob.agent)?.provider ?? "";
               return state.connectorSeen?.[prov] ? (state.providers.find((p) => p.id === prov)?.name ?? null) : null;
@@ -627,7 +631,7 @@ function Line({ m, name, who, copied, retry, go, mark }: LineProps) {
   );
 }
 
-function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; viaApp: string | null; submit: (text: string) => void; skip: () => void }) {
+function ByobCard({ b, name, viaApp, barback, submit, skip }: { b: Byob; name: string; viaApp: string | null; barback: boolean; submit: (text: string) => void; skip: () => void }) {
   const [answer, setAnswer] = useState("");
   const [copied, setCopied] = useState(false);
   const [show, setShow] = useState(false);
@@ -644,7 +648,7 @@ function ByobCard({ b, name, viaApp, submit, skip }: { b: Byob; name: string; vi
         <div>
           <div className="h-sign text-2xl">{name} is BYOB</div>
           <p className="text-sm opacity-75">
-            Carry the order to {b.appName}, then bring the answer back.
+            {barback ? `The Barback is carrying this to the ${b.appName} website. The answer lands here by itself.` : `Carry the order to ${b.appName}, then bring the answer back.`}
           </p>
         </div>
       </div>

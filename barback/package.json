@@ -1,0 +1,17 @@
+{
+  "name": "top-shelf-barback",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Carries Top Shelf BYOB orders to AI chat websites in a browser you're signed in to.",
+  "type": "module",
+  "bin": { "barback": "barback.mjs" },
+  "scripts": {
+    "start": "node barback.mjs",
+    "login": "node barback.mjs login",
+    "check": "node barback.mjs check"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}

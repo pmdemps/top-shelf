@@ -37,6 +37,7 @@ export type BarState = {
   house: boolean;
   museSeen: string | null;
   connectorSeen: Record<string, string | null>;
+  barback?: { online: boolean; seen: string | null; on: Record<string, boolean>; sites: Record<string, { ok: boolean; note?: string | null; at?: string }> };
   source: string | null;
   needs?: number;
 };
@@ -107,6 +108,8 @@ export function pourLabel(m: Msg) {
       return "BYOB";
     case "app":
       return `from the ${m.meta?.app ?? "Claude"} app${m.meta?.model ? `, ${m.meta.model}` : ""}`;
+    case "barback":
+      return `${m.meta?.app ?? "its"} website, carried by the Barback`;
     case "tally":
       return "counted by the hub, no AI asked";
     case "error":

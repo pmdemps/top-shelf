@@ -98,6 +98,7 @@ export function BackBar({ state, apply, focus, say, go }: { state: BarState; app
           ))}
         </select>
       </section>
+      <BarbackPanel state={state} send={send} busy={busy} say={say} />
       <section className="rounded-xl border border-line bg-wall p-3.5 mt-3 space-y-2">
         <div className="flex items-center gap-2">
           <h3 className="font-semibold flex-1">House account</h3>
@@ -652,5 +653,91 @@ function Brief({ seen, say }: { seen: string | null; say: (s: string) => void })
         Last pulled: {seen ? ago(seen) : "never"}.
       </p>
     </div>
+  );
+}
+
+// The Barback: a program on the owner's own computer that carries BYOB orders to each AI's website.
+const WEB_SITES = ["chatgpt", "gemini", "grok", "muse"];
+type BarbackHookup = { url: string; token: string | null };
+
+function BarbackPanel({ state, send, busy, say }: { state: BarState; send: Send; busy: boolean; say: (s: string) => void }) {
+  const [h, setH] = useState<BarbackHookup | null>(null);
+  const [open, setOpen] = useState(false);
+  const bb = state.barback;
+  useEffect(() => {
+    if (open && !h) api<{ result: BarbackHookup }>("/api/backbar", { action: "barback" }).then((r) => setH(r.result), () => {});
+  }, [open, h]);
+  const copy = async (text: string, done: string) => say((await copyText(text)) ? done : "Couldn't copy that.");
+  const setup = h?.token ? `node barback.mjs setup ${h.url} ${h.token}` : "";
+  const sites = state.providers.filter((p) => WEB_SITES.includes(p.id));
+  return (
+    <section className="rounded-xl border border-line bg-wall p-3.5 mt-3 space-y-2">
+      <div className="flex items-center gap-2">
+        <h3 className="font-semibold flex-1">The Barback</h3>
+        <span className={`pill ${bb?.online ? "good" : ""}`}>{bb?.online ? "On shift" : "Off shift"}</span>
+      </div>
+      <p className="text-sm text-sage">
+        A small program on your computer that carries BYOB orders to each AI&apos;s website, where you&apos;re already signed in, and brings the answer back. No API keys.
+        It drives the website like a person would, so it breaks when a site changes its layout, and some AI companies don&apos;t allow automated use of their chat sites. That risk is on your own account.
+      </p>
+      <ul className="text-sm space-y-1.5">
+        {sites.map((p) => {
+          const on = !!bb?.on?.[p.id];
+          const site = bb?.sites?.[p.id];
+          return (
+            <li key={p.id} className="flex items-center gap-2">
+              <label className="flex items-center gap-2 flex-1">
+                <input type="checkbox" checked={on} disabled={busy} onChange={(e) => send({ action: "barback_toggle", provider: p.id, on: e.target.checked })} />
+                <span>
+                  {p.name} <span className="text-sage">({p.agents.join(", ")})</span>
+                </span>
+              </label>
+              {on && p.mode !== "byob" && <span className="pill warn">Set it to BYOB</span>}
+              {on && p.mode === "byob" && site && <span className={`pill ${site.ok ? "good" : "bad"}`}>{site.ok ? "Signed in" : "Needs you"}</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {sites.some((p) => bb?.on?.[p.id] && bb?.sites?.[p.id] && !bb.sites[p.id].ok) && (
+        <p className="text-sm text-bad">
+          {sites
+            .filter((p) => bb?.on?.[p.id] && bb?.sites?.[p.id] && !bb.sites[p.id].ok)
+            .map((p) => `${p.name}: ${bb!.sites[p.id].note ?? "something went wrong"}`)
+            .join(" · ")}
+        </p>
+      )}
+      {!open ? (
+        <button className="btn btn-sm" onClick={() => setOpen(true)}>
+          Set it up on this computer
+        </button>
+      ) : (
+        <>
+          <ol className="list-decimal pl-5 space-y-2 text-sm">
+            <li>
+              You need Node.js and a copy of this code. In a terminal, go to the <b>barback</b> folder and run <code>npm install</code>.
+            </li>
+            <li>
+              Run this once. It saves the hub&apos;s address and the Barback&apos;s key on your computer. Treat it like a password.{" "}
+              <button className="btn btn-sm" disabled={!setup} onClick={() => copy(setup, "Command copied.")}>
+                Copy command
+              </button>
+            </li>
+            <li>
+              Run <code>node barback.mjs login</code>. A browser opens a tab for each AI you ticked. Sign in to each, then close the browser.
+            </li>
+            <li>
+              Run <code>node barback.mjs check</code> to send each site a test question, then <code>node barback.mjs</code> to start the shift. Leave it running.
+            </li>
+          </ol>
+          <button
+            className="text-xs underline text-sage"
+            onClick={() => api<{ result: BarbackHookup }>("/api/backbar", { action: "barback_reset" }).then((r) => (setH(r.result), say("New key made. Run the setup command again on your computer.")), () => {})}
+          >
+            Make a new key (the old one stops working)
+          </button>
+        </>
+      )}
+      <p className="text-xs text-sage">Last checked in: {bb?.seen ? ago(bb.seen) : "never"}.</p>
+    </section>
   );
 }
