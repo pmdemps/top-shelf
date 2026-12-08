@@ -8,6 +8,7 @@ import { Oops } from "./http";
 import { begin, complete, finish, planAsk, prepare, refused, signOut, sourceUrl } from "./siwc";
 import { APPS, connectorToken, resetConnector } from "./mcp";
 import { needsCount } from "./needs";
+import { WEB, barbackState, barbackToken, resetBarback } from "./barback";
 import { seal, unseal } from "./vault";
 
 const MAX_OUT = Number(process.env.MAX_OUTPUT_TOKENS ?? 4096);
@@ -283,6 +284,7 @@ export async function barState() {
     onboarded: ctx.settings.onboarded === true,
     museSeen: (ctx.settings.muse_seen as string) ?? null,
     connectorSeen: Object.fromEntries(APPS.map((p) => [p, (ctx.settings[`connector_seen:${p}`] as string) ?? null])),
+    barback: await barbackState(ctx.settings),
     // How much is waiting on the owner. A hub whose database predates Your Round still has to open, so a miss counts as none.
     needs: await needsCount().catch(() => 0),
   };
@@ -411,6 +413,14 @@ export async function backbar(b: Record<string, unknown>, origin: URL) {
       if (b.action === "connector_reset") await resetConnector(provider);
       return { url: `${origin.origin}/api/mcp`, token: await connectorToken(provider) };
     }
+    // The Barback: the program on the owner's computer that carries BYOB orders to AI websites.
+    case "barback":
+    case "barback_reset":
+      if (b.action === "barback_reset") await resetBarback();
+      return { url: origin.origin, token: await barbackToken() };
+    case "barback_toggle":
+      if (!WEB.includes(provider)) throw new Oops(400, "The Barback can't carry for that AI.");
+      return setSetting(`barback:${provider}`, !!b.on).then(() => ({ ok: true }));
     default:
       throw new Oops(400, "Unknown request.");
   }

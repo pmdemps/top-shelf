@@ -59,6 +59,7 @@ Agents are told not to guess at a call that is yours: spending money, deleting o
 | ChatGPT sign-in | Sign in with ChatGPT in the Back Bar. Fully automatic, on your own ChatGPT plan. | Included in ChatGPT Plus or Pro |
 | API key (top shelf) | Paste a key in the Back Bar. Fully automatic, on that AI's own model. | Gemini has a free tier; the others bill as you go |
 | BYOB | The hub writes the order, you carry it to that AI's own app and paste the answer back. | Free with the app you already use |
+| Barback | A small program on your computer carries BYOB orders to ChatGPT, Gemini, Grok or Muse's website, where you're signed in, and pours the answer back. Nothing to carry. | Free with the app you already use |
 | App connector | The AI's own app (Claude, Muse, Grok) reaches into the hub and pours for its agents. Nothing to carry. | Your own account with that AI |
 | Well pour | Another stocked AI answers in that agent's role. Every reply is labeled as a well pour. | Whatever the well costs (free on Gemini) |
 | House account | Vercel AI Gateway runs every unstocked AI on its real model. | A card on file at Vercel |
@@ -70,6 +71,23 @@ What the AI companies allow, as of November 2026:
 - **Grok**: subscription sign-in exists in some coding tools through xAI's own Grok Build client; there is no listed client registration for a new app.
 - **Gemini**: free API key from Google AI Studio, no card. Google may use free-tier chats to improve its products.
 - **Muse**: the Muse app has no sign-in for other apps, but Meta's Model API serves Muse Spark, the model it runs on, with a key from https://dev.meta.ai/api-keys/. The `-contributor` models cost less because Meta trains on those chats; the hub never picks one on its own. Your own Muse can still join by BYOB and pull Last Call as a custom API connector.
+
+## The Barback
+
+The Barback takes the carrying out of BYOB. It runs on your own computer, opens each AI's chat website in a browser you sign in to once, types the order in, waits for the whole answer, and pours it into the hub. No API keys and no plan sign-ins are held by the hub; the Barback has a key of its own that lets it see BYOB orders and pour them, nothing else.
+
+1. In the Back Bar, set an AI to BYOB and tick it under **The Barback**. Claude isn't on the list: the Claude app pours for Rye and Gin through its own connector.
+2. On your computer, with Node.js 20 or newer: `cd barback && npm install`.
+3. Copy the setup line from the Back Bar and run it: `node barback.mjs setup <hub address> <barback key>`.
+4. `node barback.mjs login`: sign in to each site in the window that opens, then close it. Sign-ins stay in `barback/profile`, apart from your everyday browser.
+5. `node barback.mjs check` sends each site a test question. Then `node barback.mjs` starts the shift. Leave it running; the Back Bar shows it as on shift, and each site as signed in or needing you.
+
+Things to know:
+
+- It works the website like a person would, so it breaks when a site changes its page. `check` says which step failed. Fix it in `barback/sites.json` (only the parts that changed) without touching `sites.mjs`. The selectors are best guesses as of December 2026, Muse's most of all.
+- Some AI companies' terms don't allow automated use of their consumer chat sites. The risk is to your own account there. An API key is the sanctioned route.
+- ChatGPT orders go in temporary chats, so they stay out of your history. The other sites get a new chat per order.
+- An order the Barback can't pour is handed back: it stays on the bar for you to carry by hand, and it gets another try in five minutes.
 
 ## Run it
 

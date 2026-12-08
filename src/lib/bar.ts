@@ -419,6 +419,15 @@ export async function pourFromApp(provider: string, thread: string, agentId: str
   return land(thread, agent, text, { pour: "app", app: PROVIDERS[agent.provider].name, model: model?.trim().slice(0, 60) || undefined, ...(proof ? { via: agent.provider } : {}) }, proof);
 }
 
+// The Barback carried the order to the AI's website and brought this back.
+export async function pourFromBarback(thread: string, agentId: string, answer: string, model?: string) {
+  const { agent, proof } = await seat(thread, agentId);
+  const text = answer.trim();
+  if (!text) throw new Oops(400, "The answer is empty.");
+  if (text.length > 30_000) throw new Oops(400, "That answer is too long for the bar. Keep it under 30,000 characters.");
+  return land(thread, agent, text, { pour: "barback", app: PROVIDERS[agent.provider].name, model: model?.trim().slice(0, 60) || undefined, ...(proof ? { via: agent.provider } : {}) }, proof);
+}
+
 export async function recentForApp() {
   return (await db.listThreads()).slice(0, 15).map((t) => ({ thread: t.id, title: t.title, updated_at: t.updated_at, preview: t.preview }));
 }
